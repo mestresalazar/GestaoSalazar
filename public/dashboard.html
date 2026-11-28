@@ -3382,7 +3382,20 @@
                 const data = await res.json();
                 if (!data.success) return;
 
-                avaliacaoUnificadaPendenteCache = data.pendenteUnificado || (Array.isArray(data.pendentes) && data.pendentes.length > 0 ? data.pendentes[0] : null);
+                const listaVagasPendentes = Array.isArray(data.pendentes) && data.pendentes.length > 0
+                    ? data.pendentes
+                    : (data.pendenteUnificado && Array.isArray(data.pendenteUnificado.coroneis) ? data.pendenteUnificado.coroneis : []);
+
+                const proximaVaga = listaVagasPendentes.length > 0 ? listaVagasPendentes[0] : null;
+                avaliacaoUnificadaPendenteCache = proximaVaga
+                    ? {
+                        turnoId: proximaVaga.turnoId,
+                        turnoIds: [proximaVaga.turnoId],
+                        fimRealEm: proximaVaga.fimRealEm,
+                        coroneis: [proximaVaga],
+                        totalVagasPendentes: listaVagasPendentes.length
+                    }
+                    : null;
 
                 const banner = document.getElementById('bannerAvaliacaoPendenteCoronel');
                 const badge = document.getElementById('badgeQtdAvaliacoesPendentes');
@@ -3392,23 +3405,22 @@
                 const badgeCronometro = document.getElementById('badgeQtdAvaliacoesCronometro');
                 const textoCronometro = document.getElementById('textoBannerAvaliacaoCronometro');
 
-                if (avaliacaoUnificadaPendenteCache && Array.isArray(avaliacaoUnificadaPendenteCache.coroneis) && avaliacaoUnificadaPendenteCache.coroneis.length > 0) {
-                    const listaNomes = avaliacaoUnificadaPendenteCache.coroneis.map(c => `<b>${escapeHTML(c.coronelNickname)}</b> (Vaga ${c.vaga})`).join(', ');
-                    const msgTexto = `O último plantão de Coronel foi finalizado com: ${listaNomes}. Deixe a sua avaliação de 1 a 5 estrelas sobre a condução das missões e disciplina da tropa!`;
+                if (proximaVaga) {
+                    const qtdRestante = listaVagasPendentes.length;
+                    const labelVaga = `<b>Vaga ${proximaVaga.vaga}</b> — <b>${escapeHTML(proximaVaga.coronelNickname)}</b>`;
+                    const msgTexto = `Avaliação individual pendente: ${labelVaga}. Cada vaga deve ser avaliada separadamente (comentários visíveis apenas ao Mestre General).`;
 
                     if (banner) {
                         banner.style.display = 'block';
-                        if (badge) badge.innerText = `Último Turno`;
+                        if (badge) badge.innerText = qtdRestante > 1 ? `${qtdRestante} Vagas` : `Vaga ${proximaVaga.vaga}`;
                         if (texto) texto.innerHTML = msgTexto;
                     }
-
                     if (bannerCronometro) {
                         bannerCronometro.style.display = 'block';
-                        if (badgeCronometro) badgeCronometro.innerText = `Último Turno`;
+                        if (badgeCronometro) badgeCronometro.innerText = qtdRestante > 1 ? `${qtdRestante} Vagas` : `Vaga ${proximaVaga.vaga}`;
                         if (textoCronometro) textoCronometro.innerHTML = msgTexto;
                     }
 
-                    // Se não estiver em plantão e modal não estiver aberto, abre para o membro avaliar o turno recente
                     const modalEl = document.getElementById('modalAvaliarCoronel');
                     if (modalEl && modalEl.style.display !== 'flex' && sessionStorage.getItem('pular_aviso_av_temporario') !== 'true') {
                         abrirPrimeiraAvaliacaoPendente();
@@ -3418,7 +3430,7 @@
                     if (bannerCronometro) bannerCronometro.style.display = 'none';
                 }
             } catch (e) {
-                console.warn("Aviso ao verificar avaliações pendentes unificadas:", e);
+                console.warn("Aviso ao verificar avaliações pendentes individuais:", e);
             }
         }
 
@@ -3491,7 +3503,6 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         turnoId: avaliacaoUnificadaPendenteCache.turnoId,
-                        turnoIds: avaliacaoUnificadaPendenteCache.turnoIds || [avaliacaoUnificadaPendenteCache.turnoId],
                         nickname: user.nickname,
                         estrelas: estrelasSelecionadasAvaliacao,
                         observacao

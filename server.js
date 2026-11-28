@@ -1285,63 +1285,74 @@ app.post('/api/coronel/finalizar', async (req, res) => {
     }
 });
 
-// 5. Avaliação unificada do plantão de Coronel (1ª, 2ª e 3ª vaga)
+// 5. Avaliação individual por vaga de Coronel (1ª, 2ª e 3ª vaga avaliadas separadamente)
 app.post('/api/coronel/avaliar', async (req, res) => {
     try {
         const { turnoId, turnoIds, nickname, estrelas, observacao } = req.body;
-        if (!nickname || (!turnoId && (!Array.isArray(turnoIds) || turnoIds.length === 0))) {
-            return res.status(400).json({ success: false, message: 'Identificadores obrigatórios ausentes.' });
+        if (!nickname) {
+            return res.status(400).json({ success: false, message: 'Nickname do avaliador é obrigatório.' });
         }
 
-        const idsParaAtualizar = Array.isArray(turnoIds) && turnoIds.length > 0
-            ? turnoIds
-            : [turnoId];
+        if (Array.isArray(turnoIds) && turnoIds.length > 1) {
+            return res.status(400).json({
+                success: false,
+                message: 'Cada vaga de Coronel deve ser avaliada individualmente, uma por vez.'
+            });
+        }
+
+        const idAlvo = turnoId || (Array.isArray(turnoIds) && turnoIds.length === 1 ? turnoIds[0] : null);
+        if (!idAlvo || !String(idAlvo).match(/^[0-9a-fA-F]{24}$/)) {
+            return res.status(400).json({ success: false, message: 'Identificador da vaga/turno inválido ou ausente.' });
+        }
 
         const notaEstrelas = Math.min(5, Math.max(1, parseInt(estrelas, 10) || 5));
         const obsFinal = observacao ? String(observacao).trim() : '';
         const nickLimpo = String(nickname).trim().toLowerCase();
 
+        const turno = await TurnoCoronel.findById(idAlvo);
+        if (!turno) {
+            return res.status(404).json({ success: false, message: 'Plantão/vaga de coronel não encontrado.' });
+        }
+
+        if ((turno.coronelNickname || '').toLowerCase().trim() === nickLimpo) {
+            return res.status(400).json({ success: false, message: 'Você não pode avaliar o seu próprio plantão.' });
+        }
+
+        turno.avaliacoes = Array.isArray(turno.avaliacoes) ? turno.avaliacoes : [];
+        const jaAvaliouVaga = turno.avaliacoes.some(a => (a.nickname || '').toLowerCase().trim() === nickLimpo);
+        if (jaAvaliouVaga) {
+            return res.status(400).json({
+                success: false,
+                message: `Você já registrou a avaliação individual da Vaga ${turno.vaga} (${turno.coronelNickname}).`
+            });
+        }
+
         const novaAvaliacao = {
             nickname: String(nickname).trim(),
+            vaga: turno.vaga,
             estrelas: notaEstrelas,
             observacao: obsFinal,
             data: new Date()
         };
 
-        const turnosAfetados = await TurnoCoronel.find({ _id: { $in: idsParaAtualizar } });
-        if (turnosAfetados.length === 0) {
-            return res.status(404).json({ success: false, message: 'Plantão de coronel não encontrado.' });
-        }
+        turno.avaliacoes.push(novaAvaliacao);
+        turno.totalAvaliacoes = turno.avaliacoes.length;
 
-        const ehCoronelDoTurno = turnosAfetados.some(t => (t.coronelNickname || '').toLowerCase().trim() === nickLimpo);
-        if (ehCoronelDoTurno) {
-            return res.status(400).json({ success: false, message: 'Você não pode avaliar o seu próprio plantão.' });
-        }
-
-        const nomesCoroneis = [];
-        for (const turno of turnosAfetados) {
-            turno.avaliacoes = turno.avaliacoes || [];
-            // Remove eventual avaliação duplicada do mesmo membro no mesmo turno
-            turno.avaliacoes = turno.avaliacoes.filter(a => (a.nickname || '').toLowerCase().trim() !== nickLimpo);
-            turno.avaliacoes.push(novaAvaliacao);
-            turno.totalAvaliacoes = turno.avaliacoes.length;
-
-            const somaEstrelas = turno.avaliacoes.reduce((acc, a) => acc + a.estrelas, 0);
-            turno.mediaEstrelas = parseFloat((somaEstrelas / turno.totalAvaliacoes).toFixed(1));
-            await turno.save();
-
-            nomesCoroneis.push(`${turno.coronelNickname} (Vaga ${turno.vaga})`);
-        }
+        const somaEstrelas = turno.avaliacoes.reduce((acc, a) => acc + (Number(a.estrelas) || 0), 0);
+        turno.mediaEstrelas = parseFloat((somaEstrelas / turno.totalAvaliacoes).toFixed(1));
+        await turno.save();
 
         await registarLogAdmin(
             nickname,
-            'Avaliação Unificada de Turno de Coronel',
-            `${nickname} avaliou o turno de ${nomesCoroneis.join(', ')} com ${notaEstrelas}/5 estrelas.${obsFinal ? ` Obs: "${obsFinal}"` : ''}`
+            'Avaliação Individual de Vaga de Coronel',
+            `${nickname} avaliou individualmente a Vaga ${turno.vaga} (${turno.coronelNickname}) com ${notaEstrelas}/5 estrelas (comentário restrito ao Mestre General).`
         );
 
         io.emit('atualizar_turno_coronel');
         io.emit('atualizar_avaliacoes_coronel', {
-            turnoIds: idsParaAtualizar,
+            turnoId: turno._id,
+            vaga: turno.vaga,
+            coronelNickname: turno.coronelNickname,
             nickname,
             estrelas: notaEstrelas
         });
@@ -1349,15 +1360,15 @@ app.post('/api/coronel/avaliar', async (req, res) => {
 
         res.json({
             success: true,
-            message: `Avaliação do turno de ${notaEstrelas} estrelas registrada com sucesso!`
+            message: `Avaliação individual da Vaga ${turno.vaga} (${turno.coronelNickname}) com ${notaEstrelas} estrela(s) registrada com sucesso!`
         });
     } catch (e) {
-        console.error("Erro ao avaliar plantão unificado de coronel:", e);
+        console.error("Erro ao avaliar vaga individual de coronel:", e);
         res.status(500).json({ success: false, message: 'Erro ao registrar avaliação.' });
     }
 });
 
-// 6. Consultar a ÚLTIMA rodada de plantão de Coronel finalizada para avaliação unificada
+// 6. Consultar vagas individuais de Coronel pendentes de avaliação para o membro
 app.get('/api/coronel/avaliacoes-pendentes/:nickname', async (req, res) => {
     try {
         const { nickname } = req.params;
@@ -1376,7 +1387,7 @@ app.get('/api/coronel/avaliacoes-pendentes/:nickname', async (req, res) => {
             return res.json({ success: true, pendentes: [], pendenteUnificado: null });
         }
 
-        // Agrupa os turnos concluídos na mesma rodada/janela de 3 horas em torno do fim deste último turno
+        // Busca os turnos concluídos na mesma janela de rodada em torno do último encerramento
         const tempoFimMs = new Date(ultimoTurno.fimRealEm).getTime();
         const janelaInicioMs = tempoFimMs - (3 * 3600 * 1000);
         const janelaFimMs = tempoFimMs + (30 * 60 * 1000);
@@ -1384,62 +1395,77 @@ app.get('/api/coronel/avaliacoes-pendentes/:nickname', async (req, res) => {
         const turnosRodada = await TurnoCoronel.find({
             status: 'concluido',
             fimRealEm: { $gte: new Date(janelaInicioMs), $lte: new Date(janelaFimMs) }
-        }).sort({ vaga: 1 }).lean();
+        }).sort({ vaga: 1, fimRealEm: -1 }).lean();
 
-        // Se o usuário logado for um dos Coronéis avaliados nessa rodada, oculta
-        const souUmDosCoroneis = turnosRodada.some(t => (t.coronelNickname || '').toLowerCase().trim() === nickLimpo);
-        if (souUmDosCoroneis) {
+        // Filtra apenas vagas individuais que o membro ainda não avaliou e onde não é o Coronel
+        const vagasPendentesIndividuais = turnosRodada
+            .filter(t => {
+                const ehProprioCoronel = (t.coronelNickname || '').toLowerCase().trim() === nickLimpo;
+                if (ehProprioCoronel) return false;
+                const jaAvaliouEstaVaga = Array.isArray(t.avaliacoes) &&
+                    t.avaliacoes.some(a => (a.nickname || '').toLowerCase().trim() === nickLimpo);
+                return !jaAvaliouEstaVaga;
+            })
+            .map(t => ({
+                turnoId: t._id,
+                vaga: t.vaga,
+                coronelNickname: t.coronelNickname,
+                coronelCargo: t.coronelCargo,
+                fimRealEm: t.fimRealEm,
+                recrutadosCount: (t.relatorio && Array.isArray(t.relatorio.recrutamentos)) ? t.relatorio.recrutamentos.length : 0
+            }));
+
+        if (vagasPendentesIndividuais.length === 0) {
             return res.json({ success: true, pendentes: [], pendenteUnificado: null });
         }
 
-        // Verifica se o usuário já avaliou esta última rodada
-        const jaAvaliouRodada = turnosRodada.some(t =>
-            Array.isArray(t.avaliacoes) && t.avaliacoes.some(a => (a.nickname || '').toLowerCase().trim() === nickLimpo)
-        );
-
-        if (jaAvaliouRodada) {
-            return res.json({ success: true, pendentes: [], pendenteUnificado: null });
-        }
-
-        // Monta o objeto de avaliação unificada com as vagas que participaram
-        const coroneisVagas = turnosRodada.map(t => ({
-            turnoId: t._id,
-            vaga: t.vaga,
-            coronelNickname: t.coronelNickname,
-            coronelCargo: t.coronelCargo,
-            recrutadosCount: (t.relatorio && Array.isArray(t.relatorio.recrutamentos)) ? t.relatorio.recrutamentos.length : 0
-        }));
-
-        const turnoIds = turnosRodada.map(t => t._id);
-
-        const pendenteUnificado = {
-            turnoId: ultimoTurno._id,
-            turnoIds,
-            fimRealEm: ultimoTurno.fimRealEm,
-            coroneis: coroneisVagas
+        // Mantém compatibilidade enviando cada vaga individual em pendentes e a próxima vaga na fila em pendenteUnificado
+        const proximaVaga = vagasPendentesIndividuais[0];
+        const pendenteCompativel = {
+            turnoId: proximaVaga.turnoId,
+            turnoIds: [proximaVaga.turnoId],
+            fimRealEm: proximaVaga.fimRealEm,
+            coroneis: [proximaVaga]
         };
 
-        // Mantém pendentes em array com 1 item para compatibilidade com listeners existentes
         res.json({
             success: true,
-            pendentes: [pendenteUnificado],
-            pendenteUnificado
+            pendentes: vagasPendentesIndividuais,
+            pendenteUnificado: pendenteCompativel
         });
     } catch (e) {
-        console.error("Erro ao verificar avaliações pendentes unificadas:", e);
+        console.error("Erro ao verificar avaliações pendentes individuais:", e);
         res.status(500).json({ success: false, message: 'Erro ao buscar avaliações pendentes.' });
     }
 });
 
-// 7. Histórico de relatórios de plantão de Coronel para auditoria e cobrança
+// 7. Histórico de relatórios de plantão de Coronel (comentários/avaliações restritos ao Mestre General)
 app.get('/api/coronel/relatorios-historico', async (req, res) => {
     try {
-        const relatorios = await TurnoCoronel.find({ relatorioEnviado: true })
+        const solicitanteNick = String(
+            req.query.solicitante || req.query.adminNickname || req.query.nickname || req.headers['x-user-nickname'] || ''
+        ).trim().toLowerCase();
+        const ehMestreGeneral = solicitanteNick === 'mestre';
+
+        const relatoriosBrutos = await TurnoCoronel.find({ relatorioEnviado: true })
             .sort({ 'relatorio.enviadoEm': -1, dataCriacao: -1 })
             .limit(60)
             .lean();
 
-        res.json({ success: true, relatorios });
+        // Garante que comentários e detalhes de avaliações só sejam retornados para o Mestre General
+        const relatorios = relatoriosBrutos.map(item => {
+            if (ehMestreGeneral) {
+                return item;
+            }
+            const { avaliacoes, ...restante } = item;
+            return {
+                ...restante,
+                avaliacoes: [],
+                avaliacoesRestritasMestre: true
+            };
+        });
+
+        res.json({ success: true, relatorios, ehMestreGeneral });
     } catch (e) {
         res.status(500).json({ success: false, message: 'Erro ao listar histórico de relatórios.' });
     }
