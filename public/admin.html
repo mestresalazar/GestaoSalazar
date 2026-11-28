@@ -2494,52 +2494,106 @@
         
 
         function abrirModalTrocarSenhaMembro(id, nickname) {
-            if (typeof mostrarModalCustomizado === 'function') {
-                mostrarModalCustomizado(
-                    '?? Redefinir Senha de Membro',
-                    `Digite a nova senha para <b>${escapeHTML ? escapeHTML(nickname) : nickname}</b> (m?nimo 4 caracteres):`,
-                    'prompt',
-                    async (novaSenha) => {
-                        const senhaLimpa = (novaSenha || '').trim();
-                        if (!senhaLimpa || senhaLimpa.length < 4) {
-                            mostrarModalCustomizado('Aten??o', 'A nova senha deve ter pelo menos 4 caracteres.', 'erro');
-                            return;
+            const existing = document.getElementById('modalTrocarSenhaMembroOverlay');
+            if (existing) existing.remove();
+
+            const nomeSeguro = typeof escapeHTML === 'function' ? escapeHTML(nickname) : nickname;
+            const overlay = document.createElement('div');
+            overlay.id = 'modalTrocarSenhaMembroOverlay';
+            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.75);display:flex;align-items:center;justify-content:center;z-index:99999;padding:16px;';
+
+            overlay.innerHTML = `
+                <div style="background:#0f172a;border:1px solid #334155;border-radius:12px;padding:22px;width:100%;max-width:400px;color:#f8fafc;box-shadow:0 20px 50px rgba(0,0,0,0.6);">
+                    <h3 style="margin:0 0 8px 0;font-size:18px;color:#38bdf8;">🔑 Redefinir Senha de Membro</h3>
+                    <p style="margin:0 0 14px 0;font-size:13px;color:#cbd5e1;line-height:1.4;">
+                        Digite a nova senha para <b>${nomeSeguro}</b> (mínimo 4 caracteres):
+                    </p>
+                    <input id="inputNovaSenhaMembro" type="text" placeholder="Nova senha..." autocomplete="off"
+                        style="width:100%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #475569;background:#1e293b;color:#fff;font-size:14px;margin-bottom:14px;" />
+                    <div style="display:flex;gap:10px;justify-content:flex-end;">
+                        <button id="btnCancelarTrocarSenha" type="button"
+                            style="padding:9px 14px;border-radius:8px;border:none;background:#475569;color:#fff;cursor:pointer;font-size:13px;">
+                            Cancelar
+                        </button>
+                        <button id="btnConfirmarTrocarSenha" type="button"
+                            style="padding:9px 16px;border-radius:8px;border:none;background:#0284c7;color:#fff;font-weight:600;cursor:pointer;font-size:13px;">
+                            Salvar Senha
+                        </button>
+                    </div>
+                </div>
+            `;
+
+            document.body.appendChild(overlay);
+            const inputEl = document.getElementById('inputNovaSenhaMembro');
+            const btnCancel = document.getElementById('btnCancelarTrocarSenha');
+            const btnConfirm = document.getElementById('btnConfirmarTrocarSenha');
+
+            setTimeout(() => inputEl && inputEl.focus(), 40);
+
+            const fechar = () => overlay.remove();
+            btnCancel.onclick = fechar;
+            overlay.addEventListener('click', (ev) => { if (ev.target === overlay) fechar(); });
+
+            const submeter = async () => {
+                const senhaLimpa = (inputEl.value || '').trim();
+                if (!senhaLimpa || senhaLimpa.length < 4) {
+                    if (typeof mostrarModalCustomizado === 'function') {
+                        mostrarModalCustomizado('Atenção', 'A nova senha deve ter pelo menos 4 caracteres.', 'erro');
+                    } else {
+                        alert('A nova senha deve ter pelo menos 4 caracteres.');
+                    }
+                    return;
+                }
+
+                btnConfirm.disabled = true;
+                btnConfirm.innerText = 'A guardar...';
+
+                try {
+                    const userAtual = (typeof user !== 'undefined' && user) ? user : {};
+                    const res = await fetch(`/api/admin/membro/${encodeURIComponent(id)}/senha`, {
+                        method: 'PUT',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                            novaSenha: senhaLimpa,
+                            autor: userAtual.nickname || '',
+                            autorRole: userAtual.role || '',
+                            autorCargo: userAtual.cargo || ''
+                        })
+                    });
+                    const data = await res.json().catch(() => ({}));
+                    fechar();
+                    if (res.ok && data.success) {
+                        if (typeof mostrarModalCustomizado === 'function') {
+                            mostrarModalCustomizado('Sucesso', data.message || 'Senha alterada com sucesso!', 'sucesso');
+                        } else {
+                            alert(data.message || 'Senha alterada com sucesso!');
                         }
-                        try {
-                            const userAtual = (typeof user !== 'undefined' && user) ? user : {};
-                            const res = await fetch(`/api/admin/membro/${encodeURIComponent(id)}/senha`, {
-                                method: 'PUT',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({
-                                    novaSenha: senhaLimpa,
-                                    autor: userAtual.nickname || '',
-                                    autorRole: userAtual.role || '',
-                                    autorCargo: userAtual.cargo || ''
-                                })
-                            });
-                            const data = await res.json().catch(() => ({}));
-                            if (res.ok && data.success) {
-                                mostrarModalCustomizado('Sucesso', data.message || 'Senha alterada com sucesso!', 'sucesso');
-                            } else {
-                                mostrarModalCustomizado('Erro', data.message || 'N?o foi poss?vel alterar a senha.', 'erro');
-                            }
-                        } catch (err) {
-                            mostrarModalCustomizado('Erro', 'Falha de comunica??o com o servidor ao alterar a senha.', 'erro');
+                    } else {
+                        if (typeof mostrarModalCustomizado === 'function') {
+                            mostrarModalCustomizado('Erro', data.message || 'Não foi possível alterar a senha.', 'erro');
+                        } else {
+                            alert(data.message || 'Erro ao alterar senha.');
                         }
                     }
-                );
-            } else {
-                const senhaPrompt = prompt(`Nova senha para ${nickname} (m?nimo 4 caracteres):`);
-                if (!senhaPrompt) return;
-                fetch(`/api/admin/membro/${encodeURIComponent(id)}/senha`, {
-                    method: 'PUT',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ novaSenha: senhaPrompt.trim() })
-                })
-                .then(r => r.json())
-                .then(d => alert(d.message || 'Conclu?do'))
-                .catch(() => alert('Erro ao alterar senha'));
-            }
+                } catch (err) {
+                    fechar();
+                    if (typeof mostrarModalCustomizado === 'function') {
+                        mostrarModalCustomizado('Erro', 'Falha de comunicação com o servidor ao alterar a senha.', 'erro');
+                    } else {
+                        alert('Falha de comunicação com o servidor.');
+                    }
+                }
+            };
+
+            btnConfirm.onclick = submeter;
+            inputEl.addEventListener('keydown', (ev) => {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    submeter();
+                } else if (ev.key === 'Escape') {
+                    fechar();
+                }
+            });
         }
 
         async function abrirModalCarteiraAdmin(id, nickname) {
