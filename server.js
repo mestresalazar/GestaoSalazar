@@ -2772,8 +2772,11 @@ app.post('/api/membro/turno', async (req, res) => {
             segundosFinais = 5;
         }
 
-        // Se dataInicioReal estiver ausente ou inválida, deduz com precisão subtraindo os segundos reais homologados
-        if (!dataInicioReal || isNaN(dataInicioReal.getTime()) || dataInicioReal.getTime() >= agoraServidor.getTime()) {
+        // Se dataInicioReal estiver ausente/inválida, for posterior ao fim ou o intervalo bruto for menor que o tempo homologado (ex.: pausa/retomada), alinha pelo tempo real executado
+        const intervaloBrutoSegs = (dataInicioReal && !isNaN(dataInicioReal.getTime()))
+            ? Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000)
+            : 0;
+        if (!dataInicioReal || isNaN(dataInicioReal.getTime()) || dataInicioReal.getTime() >= agoraServidor.getTime() || intervaloBrutoSegs < segundosFinais) {
             dataInicioReal = new Date(agoraServidor.getTime() - (segundosFinais * 1000));
         }
 
