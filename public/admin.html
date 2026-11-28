@@ -2463,6 +2463,15 @@
             btnAdvertir.onclick = () => { modal.style.display = 'none'; abrirModalAdvertir(id, nickname); };
             container.appendChild(btnAdvertir);
 
+            const btnTrocarSenha = document.createElement('button');
+            btnTrocarSenha.className = 'btn-action btn-promover';
+            btnTrocarSenha.style.width = '100%';
+            btnTrocarSenha.style.padding = '10px';
+            btnTrocarSenha.style.background = 'linear-gradient(135deg, #d97706, #92400e)';
+            btnTrocarSenha.innerText = '?? Trocar Senha do Membro';
+            btnTrocarSenha.onclick = () => { modal.style.display = 'none'; abrirModalTrocarSenhaMembro(id, nickname); };
+            container.appendChild(btnTrocarSenha);
+
             const btnPromover = document.createElement('button');
             btnPromover.className = 'btn-action btn-promover';
             btnPromover.style.width = '100%';
@@ -2480,6 +2489,57 @@
             container.appendChild(btnDemitir);
 
             modal.style.display = 'flex';
+        }
+
+        
+
+        function abrirModalTrocarSenhaMembro(id, nickname) {
+            if (typeof mostrarModalCustomizado === 'function') {
+                mostrarModalCustomizado(
+                    '?? Redefinir Senha de Membro',
+                    `Digite a nova senha para <b>${escapeHTML ? escapeHTML(nickname) : nickname}</b> (m?nimo 4 caracteres):`,
+                    'prompt',
+                    async (novaSenha) => {
+                        const senhaLimpa = (novaSenha || '').trim();
+                        if (!senhaLimpa || senhaLimpa.length < 4) {
+                            mostrarModalCustomizado('Aten??o', 'A nova senha deve ter pelo menos 4 caracteres.', 'erro');
+                            return;
+                        }
+                        try {
+                            const userAtual = (typeof user !== 'undefined' && user) ? user : {};
+                            const res = await fetch(`/api/admin/membro/${encodeURIComponent(id)}/senha`, {
+                                method: 'PUT',
+                                headers: { 'Content-Type': 'application/json' },
+                                body: JSON.stringify({
+                                    novaSenha: senhaLimpa,
+                                    autor: userAtual.nickname || '',
+                                    autorRole: userAtual.role || '',
+                                    autorCargo: userAtual.cargo || ''
+                                })
+                            });
+                            const data = await res.json().catch(() => ({}));
+                            if (res.ok && data.success) {
+                                mostrarModalCustomizado('Sucesso', data.message || 'Senha alterada com sucesso!', 'sucesso');
+                            } else {
+                                mostrarModalCustomizado('Erro', data.message || 'N?o foi poss?vel alterar a senha.', 'erro');
+                            }
+                        } catch (err) {
+                            mostrarModalCustomizado('Erro', 'Falha de comunica??o com o servidor ao alterar a senha.', 'erro');
+                        }
+                    }
+                );
+            } else {
+                const senhaPrompt = prompt(`Nova senha para ${nickname} (m?nimo 4 caracteres):`);
+                if (!senhaPrompt) return;
+                fetch(`/api/admin/membro/${encodeURIComponent(id)}/senha`, {
+                    method: 'PUT',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ novaSenha: senhaPrompt.trim() })
+                })
+                .then(r => r.json())
+                .then(d => alert(d.message || 'Conclu?do'))
+                .catch(() => alert('Erro ao alterar senha'));
+            }
         }
 
         async function abrirModalCarteiraAdmin(id, nickname) {

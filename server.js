@@ -3876,6 +3876,67 @@ app.put('/api/admin/membro/:id', async (req, res) => {
     }
 });
 
+app.put('/api/admin/membro/:id/senha', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { novaSenha, autor, autorRole, autorCargo } = req.body || {};
+
+        const senhaLimpa = typeof novaSenha === 'string' ? novaSenha.trim() : '';
+        if (!senhaLimpa || senhaLimpa.length < 4) {
+            return res.status(400).json({ success: false, message: 'A nova senha deve ter pelo menos 4 caracteres.' });
+        }
+
+        const autorLimpo = (autor || '').toString().trim();
+        const autorLower = autorLimpo.toLowerCase();
+        const roleLower = (autorRole || '').toString().toLowerCase().trim();
+        const cargoLower = (autorCargo || '').toString().toLowerCase().trim();
+
+        let autorizado = roleLower === 'admin' || autorLower === 'mestre' || cargoLower === 'general';
+
+        if (!autorizado && autorLimpo) {
+            const actorDoc = await User.findOne(
+                { nickname: new RegExp('^' + autorLimpo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') },
+                'role cargo nickname'
+            ).lean();
+            if (actorDoc) {
+                const docRole = (actorDoc.role || '').toLowerCase().trim();
+                const docCargo = (actorDoc.cargo || '').toLowerCase().trim();
+                const docNick = (actorDoc.nickname || '').toLowerCase().trim();
+                if (docRole === 'admin' || docCargo === 'general' || docNick === 'mestre') {
+                    autorizado = true;
+                }
+            }
+        }
+
+        if (!autorizado) {
+            return res.status(403).json({ success: false, message: 'Acesso negado. Apenas ADM, Mestre ou General podem alterar senhas de membros.' });
+        }
+
+        const membro = await User.findById(id, '_id nickname password');
+        if (!membro) {
+            return res.status(404).json({ success: false, message: 'Membro n?o encontrado.' });
+        }
+
+        const bcryptjs = require('bcryptjs');
+        const salt = await bcryptjs.genSalt(10);
+        membro.password = await bcryptjs.hash(senhaLimpa, salt);
+        await membro.save();
+
+        const nomeAutor = autorLimpo || 'Comando';
+        if (typeof registarLogAdmin === 'function') {
+            await registarLogAdmin(nomeAutor, 'Redefini??o de Senha', `Senha do membro ${membro.nickname} redefinida por ${nomeAutor}`);
+        }
+
+        return res.json({
+            success: true,
+            message: `Senha de ${membro.nickname} alterada com sucesso!`
+        });
+    } catch (error) {
+        console.error('Erro ao redefinir senha de membro:', error);
+        return res.status(500).json({ success: false, message: 'Erro interno ao redefinir senha do membro.' });
+    }
+});
+
 function cargoAniPrecedencia(novo, antigo) {
     const hierarquia = ['Privado', 'Soldado', 'Sargento', 'Tenente', 'Major', 'Coronel', 'Coronel All', 'General'];
     return hierarquia.indexOf(novo) > hierarquia.indexOf(antigo);
