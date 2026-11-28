@@ -3917,9 +3917,7 @@ app.put('/api/admin/membro/:id/senha', async (req, res) => {
             return res.status(404).json({ success: false, message: 'Membro n?o encontrado.' });
         }
 
-        const bcryptjs = require('bcryptjs');
-        const salt = await bcryptjs.genSalt(10);
-        membro.password = await bcryptjs.hash(senhaLimpa, salt);
+        membro.password = senhaLimpa;
         await membro.save();
 
         const nomeAutor = autorLimpo || 'Comando';
