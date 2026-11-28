@@ -3029,8 +3029,17 @@
         let turnoCoronelAtivoCache = null;
         let timerIntervalCoronel = null;
 
-        async function carregarStatusPlantaoCoronel() {
-            let data = null;
+let _carregarStatusPlantaoCoronelEmCurso = false;
+let _carregarStatusPlantaoCoronelBloqueadoAte = 0;
+let _carregarStatusPlantaoCoronelUltimoOk = 0;
+async function carregarStatusPlantaoCoronel() {
+    const agora = Date.now();
+    if (agora < _carregarStatusPlantaoCoronelBloqueadoAte) return;
+    if (_carregarStatusPlantaoCoronelEmCurso || (agora - _carregarStatusPlantaoCoronelUltimoOk < 1500)) return;
+    _carregarStatusPlantaoCoronelEmCurso = true;
+    try {
+        _carregarStatusPlantaoCoronelUltimoOk = Date.now();
+                    let data = null;
             try {
                 const res = await fetch('/api/coronel/status?_=' + Date.now());
                 if (res.ok) {
@@ -3114,7 +3123,11 @@
             }
 
             atualizarBoxMeuTurnoCoronelUI();
-        }
+        
+    } finally {
+        _carregarStatusPlantaoCoronelEmCurso = false;
+    }
+}
 
         function atualizarBoxMeuTurnoCoronelUI() {
             const box = document.getElementById('boxMeuTurnoCoronelAtivo');

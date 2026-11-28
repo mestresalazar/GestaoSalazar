@@ -88,7 +88,7 @@ function rateLimiterSeguro(maxPorJanela = 360, janelaMs = 60000) {
         next();
     };
 }
-app.use('/api/', rateLimiterSeguro(400, 60000));
+app.use('/api/', rateLimiterSeguro(1200, 60000));
 
 app.use(express.static(__dirname));
 app.use(express.static(path.join(__dirname, 'public')));

@@ -3475,57 +3475,75 @@
         function logout() { localStorage.clear(); window.location.href = 'index.html'; }
 
         /* --- FUNÇÕES DO MÓDULO DE CORONÉIS DE TURNO NO PAINEL ADM --- */
-        async function carregarStatusCoroneisAdm() {
-            const container = document.getElementById('containerVagasCoronelAdm');
-            if (!container) return;
+        let _coronelStatusAdmEmCurso = false;
+let _coronelStatusAdmPendente = false;
+let _coronelStatusAdmBloqueadoAte = 0;
+let _coronelStatusAdmUltimoOk = 0;
 
-            try {
-                const res = await fetch('/api/coronel/status?_=' + Date.now());
-                const data = await res.json();
-                if (!data.success) return;
+async function carregarStatusCoroneisAdm() {
+    const container = document.getElementById('containerVagasCoronelAdm');
+    if (!container) return;
+    const agora = Date.now();
+    if (agora < _coronelStatusAdmBloqueadoAte) return;
+    if (_coronelStatusAdmEmCurso) {
+        _coronelStatusAdmPendente = true;
+        return;
+    }
+    if (agora - _coronelStatusAdmUltimoOk < 1500) return;
 
-                container.innerHTML = '';
-                for (let v = 1; v <= 3; v++) {
-                    const plantao = data.vagas[v];
-                    const estaOcupada = !!plantao;
-
-                    let cardHtml = `
-                        <div style="background: rgba(15, 23, 42, 0.85); border: 1.5px solid ${estaOcupada ? '#eab308' : 'rgba(56, 189, 248, 0.25)'}; border-radius: 12px; padding: 14px;">
-                            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
-                                <b style="color: #38bdf8; font-size: 13px;">VAGA ${v}</b>
-                                <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 6px; ${estaOcupada ? 'background: rgba(234, 179, 8, 0.25); color: #fde047; border: 1px solid #eab308;' : 'background: rgba(100, 116, 139, 0.2); color: #94a3b8;'}">
-                                    ${estaOcupada ? 'EM PLANTÃO' : 'LIVRE'}
-                                </span>
-                            </div>
-                    `;
-
-                    if (estaOcupada) {
-                        const inicioFormat = new Date(plantao.inicioEm).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
-                        const fimFormat = new Date(plantao.fimPrevistoEm).toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit' });
-                        const ehAguardandoRel = plantao.status === 'aguardando_relatorio' || Date.now() >= new Date(plantao.fimPrevistoEm).getTime();
-
-                        cardHtml += `
-                            <div style="font-size: 13px; font-weight: 700; color: #fff; margin-bottom: 2px;">👑 ${escapeHTML(plantao.coronelNickname)}</div>
-                            <div style="font-size: 11px; color: #94a3b8; margin-bottom: 8px;">${escapeHTML(plantao.coronelCargo)}</div>
-                            <div style="background: rgba(7, 13, 22, 0.6); padding: 6px 10px; border-radius: 6px; font-size: 11px; color: ${ehAguardandoRel ? '#f59e0b' : '#facc15'}; margin-bottom: 10px;">
-                                ⏰ ${inicioFormat} às ${fimFormat} (Brasília)
-                                ${ehAguardandoRel ? '<div style="color: #fbbf24; font-weight: 800; margin-top: 3px;">📝 Tempo Esgotado — Aguardando Relatório</div>' : ''}
-                            </div>
-                            <button class="btn-action btn-demitir" style="width: 100%; margin: 0; padding: 7px; font-size: 11px;" onclick="forcarFinalizarTurnoCoronel('${plantao._id}', '${escapeHTML(plantao.coronelNickname)}', ${v})">
-                                ⏹️ Finalizar Turno de Coronel (Forçado)
-                            </button>
-                        `;
-                    } else {
-                        cardHtml += `<p style="font-size: 12px; color: #94a3b8; padding: 10px 0;">Vaga disponível para Coronel / General assumir.</p>`;
-                    }
-
-                    cardHtml += `</div>`;
-                    container.innerHTML += cardHtml;
-                }
-            } catch (e) {
-                console.error("Erro ao carregar vagas de coronel no ADM:", e);
-            }
+    _coronelStatusAdmEmCurso = true;
+    _coronelStatusAdmPendente = false;
+    try {
+        const res = await fetch('/api/coronel/status?_=' + Date.now());
+        if (res.status === 429) {
+            const retrySegs = parseInt(res.headers.get('Retry-After') || '5', 10) || 5;
+            _coronelStatusAdmBloqueadoAte = Date.now() + (retrySegs * 1000) + 500;
+            return;
         }
+        const data = await res.json();
+        if (!data || !data.success) return;
+        _coronelStatusAdmUltimoOk = Date.now();
+
+        container.innerHTML = '';
+        for (let v = 1; v <= 3; v++) {
+            const plantao = data.vagas && data.vagas[v];
+            const estaOcupada = !!plantao;
+            const restanteTexto = plantao && plantao.restanteFormatado ? plantao.restanteFormatado : (plantao && plantao.tempoRestante ? plantao.tempoRestante : '');
+            const statusLabel = estaOcupada
+                ? (plantao.status === 'aguardando_relatorio' ? 'AGUARDANDO RELATÓRIO' : 'EM PLANTÃO')
+                : 'LIVRE';
+
+            const cardHtml = `
+                <div style="background: rgba(15, 23, 42, 0.85); border: 1.5px solid ${estaOcupada ? '#eab308' : 'rgba(56, 189, 248, 0.25)'}; border-radius: 12px; padding: 14px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <b style="color: #38bdf8; font-size: 13px;">VAGA ${v}</b>
+                        <span style="font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 6px; ${estaOcupada ? 'background: rgba(234, 179, 8, 0.25); color: #fde047; border: 1px solid #eab308;' : 'background: rgba(100, 116, 139, 0.2); color: #94a3b8;'}">
+                            ${statusLabel}
+                        </span>
+                    </div>
+                    ${estaOcupada ? `
+                        <div style="font-size: 12.5px; color: #f8fafc; font-weight: 700; margin-bottom: 4px;">👑 ${escapeHTML(plantao.coronelNickname || '')}</div>
+                        <div style="font-size: 11px; color: #94a3b8; margin-bottom: 8px;">${escapeHTML(plantao.coronelCargo || 'Coronel')}${restanteTexto ? ` • ⏱️ ${escapeHTML(restanteTexto)}` : ''}</div>
+                        <button class="btn-action btn-demitir" style="width: 100%; padding: 6px 10px; font-size: 11px; margin: 0;" onclick="forcarFinalizarTurnoCoronel('${plantao._id || ''}', '${escapeHTML(plantao.coronelNickname || '')}', ${v})">
+                            🛑 Finalizar Plantão
+                        </button>
+                    ` : `
+                        <div style="font-size: 12px; color: #64748b; padding: 10px 0;">Vaga disponível para plantão de 3h.</div>
+                    `}
+                </div>
+            `;
+            container.innerHTML += cardHtml;
+        }
+    } catch (e) {
+        console.warn("Aviso ao atualizar vagas de coronel no ADM:", e && e.message ? e.message : e);
+    } finally {
+        _coronelStatusAdmEmCurso = false;
+        if (_coronelStatusAdmPendente && Date.now() >= _coronelStatusAdmBloqueadoAte) {
+            _coronelStatusAdmPendente = false;
+            setTimeout(() => carregarStatusCoroneisAdm(), 1600);
+        }
+    }
+}
 
         async function apagarRelatorioMestre(turnoId, coronelNickname) {
             mostrarModalCustomizado(
