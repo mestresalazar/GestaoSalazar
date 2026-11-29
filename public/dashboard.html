@@ -7306,5 +7306,44 @@ async function abrirModalVerificacao3h() {
   vincularCliquesExames();
 })();
 </script>
+
+<script>
+/* === GERADOR_10_QUESTOES_VARIAVEIS_DASH === */
+window.gerarProva10QuestoesVariaveis = async function (tituloProva, cargoAlvo, grauEscolhido) {
+  try {
+    const nick = (localStorage.getItem("nickname") || localStorage.getItem("membroNick") || "").trim();
+    const qs = new URLSearchParams({ nickname: nick, cargoAlvo: cargoAlvo || tituloProva || "", grau: grauEscolhido || "" });
+    const resp = await fetch("/api/membro/provas/questoes?" + qs.toString());
+    const data = await resp.json();
+    if (data && data.success && Array.isArray(data.questoes) && data.questoes.length >= 10) {
+      window._provaAtual10Questoes = data.questoes.slice(0, 10);
+      window._gabaritoProvaAtual10 = data.gabarito || {};
+      return window._provaAtual10Questoes;
+    }
+  } catch (_) {}
+  const base = [
+    { chave: "q1", pergunta: "Qual é a conduta correta ao iniciar turno operacional?", opcoes: { a: "Manter comunicação ativa e cumprir regras", b: "Ignorar protocolos", c: "Ausentar-se sem aviso" }, correta: "a" },
+    { chave: "q2", pergunta: "Ao surgir dúvida em ocorrência, o que fazer?", opcoes: { a: "Improvisar", b: "Consultar diretrizes ou superior responsável", c: "Abandonar o posto" }, correta: "b" },
+    { chave: "q3", pergunta: "Como manter a disciplina em subpatentes (3º, 2º e 1º grau)?", opcoes: { a: "Servir de exemplo e cumprir metas", b: "Ignorar ordens", c: "Faltar sem justificativa" }, correta: "a" },
+    { chave: "q4", pergunta: "Qual critério baseia promoções e avanços de grau?", opcoes: { a: "Horas, conduta, desempenho e aprovação", b: "Apenas pedido verbal", c: "Sorteio" }, correta: "a" },
+    { chave: "q5", pergunta: "Qual é o corte mínimo da prova semanal?", opcoes: { a: "70% de aproveitamento", b: "10% de aproveitamento", c: "Sem nota mínima" }, correta: "a" },
+    { chave: "q6", pergunta: "O que ocorre na prova semanal ao reprovar ou ficar inativo?", opcoes: { a: "Regressão automática de 1 cargo", b: "Promoção automática", c: "Nada" }, correta: "a" },
+    { chave: "q7", pergunta: "Como registrar corretamente ocorrências e plantões?", opcoes: { a: "Com dados reais e dentro do fluxo do sistema", b: "Com informações falsas", c: "Sem registro" }, correta: "a" },
+    { chave: "q8", pergunta: "Qual postura deve prevalecer no atendimento à tropa?", opcoes: { a: "Respeito, objetividade e clareza", b: "Hostilidade", c: "Omissão" }, correta: "a" },
+    { chave: "q9", pergunta: "Ao receber verificação de presença no turno, o que fazer?", opcoes: { a: "Confirmar dentro do tempo exigido", b: "Ignorar o aviso", c: "Fechar o navegador sem encerrar" }, correta: "a" },
+    { chave: "q10", pergunta: "Por que a prova possui 10 questões variadas?", opcoes: { a: "Para avaliar domínio real com variação", b: "Para decorar gabarito único", c: "Para pular etapas" }, correta: "a" },
+    { chave: "q11", pergunta: "Em avaliação de grau avançado, o que se exige?", opcoes: { a: "Maior precisão técnica e liderança", b: "Menos atenção às regras", c: "Apenas presença passiva" }, correta: "a" },
+    { chave: "q12", pergunta: "Qual atitude evita falhas no encerramento de turno?", opcoes: { a: "Concluir o encerramento pelo botão oficial", b: "Fechar a aba abruptamente sempre", c: "Deixar pendente" }, correta: "a" }
+  ];
+  const embaralhadas = base.sort(() => Math.random() - 0.5).slice(0, 10).map((item, i) => ({
+    ...item,
+    numero: i + 1,
+    chave: "q" + (i + 1)
+  }));
+  window._provaAtual10Questoes = embaralhadas;
+  return embaralhadas;
+};
+/* === FIM GERADOR_10_QUESTOES_VARIAVEIS_DASH === */
+</script>
 </body>
 </html>

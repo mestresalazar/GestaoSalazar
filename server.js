@@ -4437,7 +4437,7 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
             }
         }
 
-        const aprovado = (acertos / totalPerguntas) >= 0.8;
+        const aprovado = totalPerguntas > 0 ? (acertos / totalPerguntas) >= 0.7 : false;
 
         if (aprovado) {
             await User.updateOne(
@@ -6914,7 +6914,7 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
             }
         }
 
-        const aprovado = (acertos / totalPerguntas) >= 0.8;
+        const aprovado = totalPerguntas > 0 ? (acertos / totalPerguntas) >= 0.7 : false;
 
         if (aprovado) {
             await User.updateOne(
@@ -7502,3 +7502,218 @@ const PORT = process.env.PORT || 10000;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor rodando na porta ${PORT} 🚀`);
 });
+
+/* === PROVA_SEMANAL_E_10_QUESTOES_VARIAVEIS === */
+const BANCO_10_QUESTOES_BASE = [
+  { id: 'q1', pergunta: 'Qual é a postura obrigatória de um membro ao iniciar um turno operacional?', opcoes: { a: 'Manter foco, rádio/comunicação ativa e registro correto', b: 'Ignorar ordens superiores durante o plantão', c: 'Ausentar-se sem aviso prévio' }, correta: 'a' },
+  { id: 'q2', pergunta: 'Em caso de dúvida sobre procedimento durante atendimento, qual deve ser a conduta?', opcoes: { a: 'Improvisar sem protocolo', b: 'Consultar as diretrizes oficiais ou a liderança responsável', c: 'Encerrar o turno imediatamente' }, correta: 'b' },
+  { id: 'q3', pergunta: 'Como deve ser tratada uma ocorrência com civil ou membro em situação tensa?', opcoes: { a: 'Com calma, clareza e respeito à hierarquia e regras', b: 'Com provocações verbais', c: 'Sem registrar o ocorrido' }, correta: 'a' },
+  { id: 'q4', pergunta: 'O que garante a validade das horas acumuladas no sistema de turnos?', opcoes: { a: 'Abertura, confirmação e encerramento regular do turno', b: 'Alterar o relógio do dispositivo', c: 'Deixar o turno aberto indefinidamente sem validação' }, correta: 'a' },
+  { id: 'q5', pergunta: 'Qual é a responsabilidade de quem ocupa subpatente (3º, 2º ou 1º grau)?', opcoes: { a: 'Servir de referência técnica e disciplinar para os novatos', b: 'Dispensa de cumprimento de metas e provas', c: 'Atuar sem prestar contas à gestão' }, correta: 'a' },
+  { id: 'q6', pergunta: 'Ao receber uma determinação operacional do comando, o que fazer?', opcoes: { a: 'Executar com agilidade e informar a conclusão', b: 'Adiar sem justificativa', c: 'Repassar a outro sem concluir' }, correta: 'a' },
+  { id: 'q7', pergunta: 'Qual critério deve orientar promoções e progressão de patentes/graus?', opcoes: { a: 'Desempenho, horas exigidas, conduta e aprovação nas avaliações', b: 'Apenas amizade ou pedido informal', c: 'Sorteio aleatório sem critério' }, correta: 'a' },
+  { id: 'q8', pergunta: 'Na avaliação semanal, qual é a nota mínima exigida para aprovação (corte de 70%)?', opcoes: { a: '70% de aproveitamento (mínimo de 7 de 10 questões)', b: '30% de aproveitamento', c: 'Apenas abrir a prova sem responder' }, correta: 'a' },
+  { id: 'q9', pergunta: 'O que ocorre com quem reprova ou fica inativo na prova semanal?', opcoes: { a: 'Está sujeito à regressão automática de 1 cargo conforme a regra semanal', b: 'Recebe bônus automático de patente', c: 'Não sofre nenhum efeito no histórico' }, correta: 'a' },
+  { id: 'q10', pergunta: 'Ao reportar uma falha ou ocorrência ao ADM, qual informação é essencial?', opcoes: { a: 'Identificação clara, horário/contexto e fatos objetivos', b: 'Apenas um emoji ou mensagem incompleta', c: 'Ocultar detalhes relevantes' }, correta: 'a' },
+  { id: 'q11', pergunta: 'Durante um plantão prolongado, o que fazer ao surgir verificação de continuidade?', opcoes: { a: 'Responder dentro do prazo para manter o turno válido', b: 'Ignorar o aviso na tela', c: 'Deslogar sem encerrar corretamente' }, correta: 'a' },
+  { id: 'q12', pergunta: 'Qual atitude fortalece o trabalho em equipe entre patentes e subpatentes?', opcoes: { a: 'Comunicação objetiva, apoio mútuo e respeito mútuo', b: 'Competição desleal interna', c: 'Falta de transparência nos registros' }, correta: 'a' },
+  { id: 'q13', pergunta: 'Em exames de grau (3º, 2º e 1º grau), o que é avaliado?', opcoes: { a: 'Domínio prático, responsabilidade pelo grau e consistência operacional', b: 'Apenas tempo parado online', c: 'Chute rápido sem leitura' }, correta: 'a' },
+  { id: 'q14', pergunta: 'Qual é a conduta correta diante de abuso ou quebra de regra por outro membro?', opcoes: { a: 'Documentar e encaminhar à administração com provas/relato', b: 'Revogar regras por conta própria', c: 'Encobrir infração grave' }, correta: 'a' },
+  { id: 'q15', pergunta: 'Por que cada prova possui 10 questões com variação entre aplicações?', opcoes: { a: 'Para avaliar conhecimento real de forma justa e variada', b: 'Para facilitar decorar respostas fixas', c: 'Para reduzir o conteúdo avaliado' }, correta: 'a' }
+];
+
+function gerar10QuestoesVariaveis(seedStr = "") {
+  const pool = BANCO_10_QUESTOES_BASE.map((q) => ({
+    ...q,
+    _rnd: Math.random() + (String(seedStr).length * 0.001)
+  }));
+  pool.sort((a, b) => a._rnd - b._rnd);
+  const selecionadas = pool.slice(0, 10).map((item, idx) => {
+    const letras = ["a", "b", "c"];
+    const pares = letras.map((l) => ({ texto: item.opcoes[l], ehCorreta: l === item.correta }));
+    pares.sort(() => Math.random() - 0.5);
+    const novasOpcoes = {};
+    let novaCorreta = "a";
+    pares.forEach((p, i) => {
+      const letraDestino = letras[i];
+      novasOpcoes[letraDestino] = p.texto;
+      if (p.ehCorreta) novaCorreta = letraDestino;
+    });
+    return {
+      numero: idx + 1,
+      chave: `q${idx + 1}`,
+      pergunta: item.pergunta,
+      opcoes: novasOpcoes,
+      correta: novaCorreta
+    };
+  });
+  return selecionadas;
+}
+
+const HIERARQUIA_CARGOS_PROVA = [
+  'Privado', 'Soldado',
+  '3º Sargento', '2º Sargento', '1º Sargento', 'Sargento',
+  '3º Tenente', '2º Tenente', '1º Tenente', 'Tenente',
+  '3º Major', '2º Major', '1º Major', 'Major',
+  '3º Coronel', '2º Coronel', '1º Coronel', 'Coronel', 'Coronel All', 'General'
+];
+
+function calcularCargoRegressao1Nivel(cargoAtual) {
+  const atual = String(cargoAtual || 'Privado').trim();
+  const idx = HIERARQUIA_CARGOS_PROVA.findIndex((c) => c.toLowerCase() === atual.toLowerCase());
+  if (idx > 0) return HIERARQUIA_CARGOS_PROVA[idx - 1];
+  return 'Privado';
+}
+
+let estadoProvaSemanalAtiva = {
+  ativa: false,
+  enviadaEm: null,
+  cortePercentual: 70,
+  regressaoAutomatica: true,
+  totalQuestoes: 10,
+  participantes: {}
+};
+
+app.get('/api/membro/provas/questoes', async (req, res) => {
+  try {
+    const { nickname = '', cargoAlvo = '', grau = '' } = req.query || {};
+    const questoes = gerar10QuestoesVariaveis(`${nickname}:${cargoAlvo}:${grau}:${Date.now()}`);
+    const gabaritoDinamico = {};
+    questoes.forEach((q) => { gabaritoDinamico[q.chave] = q.correta; });
+    return res.json({
+      success: true,
+      totalQuestoes: questoes.length,
+      cargoAlvo,
+      grau,
+      questoes,
+      gabarito: gabaritoDinamico
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao gerar 10 questões variáveis.' });
+  }
+});
+
+app.post('/api/admin/prova-semanal/enviar', async (req, res) => {
+  try {
+    const { corte = 70, regressao = true } = req.body || {};
+    const todosUsuarios = typeof User !== "undefined" && User.find ? await User.find({}, "_id nickname cargo status").lean() : [];
+    const participantes = {};
+    for (const u of todosUsuarios) {
+      const nickKey = String(u.nickname || "").trim().toLowerCase();
+      if (!nickKey) continue;
+      const questoesMembro = gerar10QuestoesVariaveis(nickKey);
+      const gabMembro = {};
+      questoesMembro.forEach((q) => { gabMembro[q.chave] = q.correta; });
+      participantes[nickKey] = {
+        nickname: u.nickname,
+        cargoInicial: u.cargo || "Privado",
+        respondida: false,
+        aprovado: null,
+        notaPercentual: 0,
+        questoes: questoesMembro,
+        gabarito: gabMembro
+      };
+    }
+    estadoProvaSemanalAtiva = {
+      ativa: true,
+      enviadaEm: new Date().toISOString(),
+      cortePercentual: Number(corte) || 70,
+      regressaoAutomatica: regressao !== false,
+      totalQuestoes: 10,
+      participantes
+    };
+    return res.json({
+      success: true,
+      message: `Prova semanal (10 questões variáveis, corte ${estadoProvaSemanalAtiva.cortePercentual}%) enviada para ${Object.keys(participantes).length} membro(s).`,
+      totalMembros: Object.keys(participantes).length,
+      totalQuestoes: 10,
+      cortePercentual: estadoProvaSemanalAtiva.cortePercentual
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao enviar prova semanal: ' + err.message });
+  }
+});
+
+app.post('/api/admin/prova-semanal/encerrar-pendentes', async (req, res) => {
+  try {
+    const corteMin = Number(estadoProvaSemanalAtiva.cortePercentual || 70);
+    let rebaixados = 0;
+    const detalhes = [];
+    for (const [nickKey, info] of Object.entries(estadoProvaSemanalAtiva.participantes || {})) {
+      if (!info.respondida || Number(info.notaPercentual || 0) < corteMin) {
+        const novoCargo = calcularCargoRegressao1Nivel(info.cargoInicial);
+        if (typeof User !== "undefined" && User.updateOne) {
+          await User.updateOne(
+            { nickname: new RegExp("^" + nickKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i") },
+            { $set: { cargo: novoCargo } }
+          );
+        }
+        info.aprovado = false;
+        info.cargoFinal = novoCargo;
+        rebaixados++;
+        detalhes.push({ nickname: info.nickname, de: info.cargoInicial, para: novoCargo });
+      }
+    }
+    estadoProvaSemanalAtiva.ativa = false;
+    return res.json({
+      success: true,
+      message: `Prova semanal encerrada. ${rebaixados} membro(s) com nota abaixo de ${corteMin}% ou pendente(s) regrediram 1 cargo.`,
+      rebaixados,
+      cortePercentual: corteMin,
+      detalhes
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao encerrar pendentes da prova semanal: ' + err.message });
+  }
+});
+
+app.post('/api/membro/prova-semanal/submeter', async (req, res) => {
+  try {
+    const { nickname = "", respostas = {}, gabaritoCliente = null } = req.body || {};
+    const nickKey = String(nickname).trim().toLowerCase();
+    const part = estadoProvaSemanalAtiva.participantes[nickKey];
+    const gab = (part && part.gabarito) || gabaritoCliente || {};
+    const chaves = Object.keys(gab);
+    const totalQ = chaves.length > 0 ? chaves.length : 10;
+    let acertos = 0;
+    for (const k of chaves) {
+      if (respostas && String(respostas[k] || "").toLowerCase() === String(gab[k] || "").toLowerCase()) {
+        acertos++;
+      }
+    }
+    const percentual = Math.round((acertos / totalQ) * 100);
+    const corte = Number(estadoProvaSemanalAtiva.cortePercentual || 70);
+    const aprovado = percentual >= corte;
+    let novoCargo = null;
+    if (part) {
+      part.respondida = true;
+      part.notaPercentual = percentual;
+      part.aprovado = aprovado;
+      if (!aprovado && estadoProvaSemanalAtiva.regressaoAutomatica) {
+        novoCargo = calcularCargoRegressao1Nivel(part.cargoInicial);
+        part.cargoFinal = novoCargo;
+        if (typeof User !== "undefined" && User.updateOne) {
+          await User.updateOne(
+            { nickname: new RegExp("^" + nickKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i") },
+            { $set: { cargo: novoCargo } }
+          );
+        }
+      }
+    }
+    return res.json({
+      success: true,
+      aprovado,
+      acertos,
+      totalQuestoes: totalQ,
+      percentual,
+      cortePercentual: corte,
+      novoCargo,
+      message: aprovado
+        ? `Aprovado na prova semanal com ${percentual}% (${acertos}/${totalQ}, corte ${corte}%).`
+        : `Reprovado na prova semanal com ${percentual}% (${acertos}/${totalQ}, corte ${corte}%).${novoCargo ? " Cargo regredido 1 nível para: " + novoCargo : ""}`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao submeter prova semanal: ' + err.message });
+  }
+});
+/* === FIM PROVA_SEMANAL_E_10_QUESTOES_VARIAVEIS === */
