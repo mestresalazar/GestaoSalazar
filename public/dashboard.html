@@ -4884,12 +4884,18 @@ async function carregarStatusPlantaoCoronel() {
         }
 
         function iniciarExameCargo(cargo) {
-            cargoDestinoAtual = cargo;
-            abrirModalProva();
+    const limpo = String(cargo || "").replace(/^(1º|2º|3º)\s+/i, "").trim();
+    if (["Sargento", "Tenente", "Major"].includes(limpo) && !/^(1º|2º|3º)\s+/i.test(String(cargo || ""))) {
+        if (typeof window.abrirMenuGrausExame === "function") {
+            window.abrirMenuGrausExame(limpo);
+            return;
         }
-        verificarProgressoProvas();
+    }
+    cargoDestinoAtual = cargo;
+    abrirModalProva();
+}
 
-        function abrirModalProva() {
+function abrirModalProva() {
             document.getElementById('modalProva').style.display = 'flex';
             document.getElementById('tituloModalProva').innerText = `Exame Oficial de Patente: ${cargoDestinoAtual}`;
             const c = document.getElementById('conteudoPerguntasProva');
@@ -7259,21 +7265,21 @@ async function abrirModalVerificacao3h() {
 <script>
 (function () {
   window.abrirMenuGrausExame = async function (categoriaBase) {
-    const cat = String(categoriaBase || "Sargento").replace(/^(1º|2º|3º)\s+/i, "").trim();
-    let horasCfg = {};
-    try { const r = await fetch("/api/admin/config/provas-horas"); const d = await r.json(); horasCfg = d.horas || d || {}; } catch (e) {}
-    const graus = ["3º", "2º", "1º"].map((g) => {
-      const cargoGrau = `${g} ${cat}`;
-      const hReq = horasCfg[cargoGrau.toLowerCase()] ?? 10;
-      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;margin-top:6px;background:rgba(15,23,42,0.9);border:1px solid #334155;border-radius:8px;gap:8px;flex-wrap:wrap;">` +
-        `<div><b>Exame ${cargoGrau}</b><div style="font-size:11px;color:#94a3b8;">Requisito: <b>${hReq}h</b> • Aprovação: <b>70%+</b></div></div>` +
-        `<button class="btn-action btn-aprovar" style="padding:6px 12px;font-size:12px;" onclick="iniciarExameGrauEspecifico('${cargoGrau}')">📝 Fazer Prova ${cargoGrau}</button>` +
-      `</div>`;
-    }).join("");
-    if (typeof mostrarModalCustomizado === "function") {
-      mostrarModalCustomizado(`🎖️ Graus de Exame — ${cat}`, `Escolha o grau para realizar a prova:<br>${graus}`);
-    }
-  };
+  const cat = String(categoriaBase || "Sargento").replace(/^(1º|2º|3º)\s+/i, "").trim();
+  let horasCfg = {};
+  try { const r = await fetch("/api/admin/config/provas-horas"); const d = await r.json(); horasCfg = d.horas || d || {}; } catch (e) {}
+  const graus = ["3º", "2º", "1º"].map((g) => {
+    const cargoGrau = `${g} ${cat}`;
+    const hReq = horasCfg[cargoGrau.toLowerCase()] ?? horasCfg[cat.toLowerCase()] ?? 10;
+    return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;margin-top:6px;background:rgba(15,23,42,0.9);border:1px solid #334155;border-radius:8px;gap:8px;flex-wrap:wrap;">` +
+      `<div><b>Prova ${cargoGrau}</b><div style="font-size:11px;color:#94a3b8;">Requisito: <b>${hReq}h</b> • Aprovação: <b>70%+</b></div></div>` +
+      `<button class="btn-action btn-aprovar" style="padding:6px 12px;font-size:12px;" onclick="cargoDestinoAtual='${cargoGrau}'; abrirModalProva();">📝 Abrir Prova ${cargoGrau}</button>` +
+    `</div>`;
+  }).join("");
+  if (typeof mostrarModalCustomizado === "function") {
+    mostrarModalCustomizado(`🎖️ Exames de ${cat} — 3º, 2º e 1º Grau`, `Selecione o grau para abrir o exame:<br>${graus}`);
+  }
+};
   window.iniciarExameGrauEspecifico = async function (cargoGrau) {
     const nick = (typeof user !== "undefined" && user && user.nickname) || "";
     if (!nick) return;

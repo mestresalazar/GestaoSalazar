@@ -4362,74 +4362,53 @@ app.get('/api/membro/provas/status/:nickname', async (req, res) => {
 
         const turnosValidos = (membro.historicoTurnos || []).filter(t => turnoEstaNoHorarioPermitido(t));
         const totalSegundos = turnosValidos.reduce((acc, t) => acc + converterDuracaoParaSegundos(t.duracao), 0);
-        const totalHoras = totalSegundos / 3600;
+        const totalHoras = Number((totalSegundos / 3600).toFixed(1));
 
         const configHoras = await obterConfigHorasProvas();
-        const cargoAtual = membro.cargo || 'Privado';
+        const cargoAtual = normalizarCargoParaEscala(membro.cargo || 'Privado');
+        const idxAtual = HIERARQUIA_OFICIAL.indexOf(cargoAtual);
 
-        // Lista completa de todas as provas para consulta transparente de metas por qualquer soldado
-        const catalogoProvas = [
-            {
-                cargoAlvo: 'Sargento',
-                horasExigidas: configHoras.sargento,
-                dificuldade: 'Nível 1 (Básico)',
-                descricao: 'Conduta disciplinar (Cap. 4), regras de formação militar em 5 minutos (Cap. 5) e Códigos Q fundamentais (QSL, QAP, QTH, QTA).',
-                liberada: totalHoras >= configHoras.sargento && (cargoAtual === 'Soldado' || cargoAtual === 'Privado')
-            },
-            {
-                cargoAlvo: 'Tenente',
-                horasExigidas: configHoras.tenente,
-                dificuldade: 'Nível 2 (Intermediário)',
-                descricao: 'Comando de patrulhas mistas, hierarquia e fonia de rádio (Cap. 6), cumprimento de 7h semanais e limite de 3 dias de ausência (Cap. 7) e regras de pacificação.',
-                liberada: totalHoras >= configHoras.tenente && cargoAtual === 'Sargento'
-            },
-            {
-                cargoAlvo: 'Major',
-                horasExigidas: configHoras.major,
-                dificuldade: 'Nível 3 (Avançado)',
-                descricao: 'Gestão tática do efetivo, coordenação de C4/COPOM, sanções por vazamento e conluio (Cap. 4), derrotas territoriais e Códigos Q de comando geral.',
-                liberada: totalHoras >= configHoras.major && cargoAtual === 'Tenente'
-            },
-            {
-                cargoAlvo: 'Coronel',
-                horasExigidas: configHoras.coronel || 100,
-                dificuldade: 'Nível Máximo (Exame Supremo - 100 Horas)',
-                descricao: 'A mais difícil e abrangente avaliação do Exército Brasileiro! Cobra todas as regras do regulamento, autoridade disciplinar autônoma, limite de 8 líderes (7 Coronéis + 1 General), as 3 vagas de plantão de 3h, elaboração rigorosa de relatório de recrutamento/farda e responsabilidade pelas missões do efetivo.',
-                liberada: totalHoras >= (configHoras.coronel || 100) && cargoAtual === 'Major'
-            }
+        const etapasCatalogo = [
+            { cargoAlvo: '3º Sargento', categoriaBase: 'Sargento', grau: '3º', hKey: '3º sargento', padrao: 8, dif: 'Grau 3º (Iniciante)', desc: 'Conduta disciplinar (Cap. 4), formação em 5 min (Cap. 5) e Códigos Q fundamentais (QSL, QAP, QTH, QTA).' },
+            { cargoAlvo: '2º Sargento', categoriaBase: 'Sargento', grau: '2º', hKey: '2º sargento', padrao: 10, dif: 'Grau 2º (Operacional)', desc: 'Fiscalização de tropa, postura em rádio, aplicação de regras e condução de patrulhas.' },
+            { cargoAlvo: '1º Sargento', categoriaBase: 'Sargento', grau: '1º', hKey: '1º sargento', padrao: 12, dif: 'Grau 1º (Veterano)', desc: 'Liderança direta de esquadra, disciplina avançada e preparação para oficialato.' },
+            { cargoAlvo: '3º Tenente', categoriaBase: 'Tenente', grau: '3º', hKey: '3º tenente', padrao: 20, dif: 'Grau 3º (Oficialato)', desc: 'Comando de patrulhas mistas, hierarquia e fonia de rádio (Cap. 6) e regras de pacificação.' },
+            { cargoAlvo: '2º Tenente', categoriaBase: 'Tenente', grau: '2º', hKey: '2º tenente', padrao: 25, dif: 'Grau 2º (Oficialato)', desc: 'Coordenação tática, cumprimento de 7h semanais e controle de ausências (Cap. 7).' },
+            { cargoAlvo: '1º Tenente', categoriaBase: 'Tenente', grau: '1º', hKey: '1º tenente', padrao: 30, dif: 'Grau 1º (Oficialato)', desc: 'Supervisão de operações críticas, relatórios e comando intermediário.' },
+            { cargoAlvo: '3º Major', categoriaBase: 'Major', grau: '3º', hKey: '3º major', padrao: 40, dif: 'Grau 3º (Estado-Maior)', desc: 'Gestão tática do efetivo, coordenação de C4/COPOM e sanções (Cap. 4).' },
+            { cargoAlvo: '2º Major', categoriaBase: 'Major', grau: '2º', hKey: '2º major', padrao: 45, dif: 'Grau 2º (Estado-Maior)', desc: 'Estratégia territorial, contenção de crises e Códigos Q de comando geral.' },
+            { cargoAlvo: '1º Major', categoriaBase: 'Major', grau: '1º', hKey: '1º major', padrao: 50, dif: 'Grau 1º (Estado-Maior)', desc: 'Comando operacional sênior, auditoria de efetivo e preparo para Coronel.' },
+            { cargoAlvo: 'Coronel', categoriaBase: 'Coronel', grau: 'Supremo', hKey: 'coronel', padrao: 100, dif: 'Nível Máximo (100 Horas)', desc: 'Avaliação suprema do comando, autoridade disciplinar, limite de 8 líderes e plantões de 3h.' }
         ];
 
-        let provaDisponivelPara = null;
-        let horasNecessariasProxima = 0;
+        const catalogoProvas = etapasCatalogo.map(et => {
+            const horasExigidas = Number(configHoras[et.hKey] ?? configHoras[et.categoriaBase.toLowerCase()] ?? et.padrao);
+            const idxAlvo = HIERARQUIA_OFICIAL.indexOf(et.cargoAlvo);
+            const liberada = totalHoras >= horasExigidas && idxAtual >= (idxAlvo - 1);
+            return {
+                cargoAlvo: et.cargoAlvo,
+                categoriaBase: et.categoriaBase,
+                grau: et.grau,
+                horasExigidas,
+                dificuldade: et.dif,
+                descricao: et.desc,
+                liberada
+            };
+        });
 
-        if (cargoAtual === 'Soldado' || cargoAtual === 'Privado') {
-            horasNecessariasProxima = configHoras.sargento;
-            if (totalHoras >= configHoras.sargento) provaDisponivelPara = 'Sargento';
-        } else if (cargoAtual === 'Sargento') {
-            horasNecessariasProxima = configHoras.tenente;
-            if (totalHoras >= configHoras.tenente) provaDisponivelPara = 'Tenente';
-        } else if (cargoAtual === 'Tenente') {
-            horasNecessariasProxima = configHoras.major;
-            if (totalHoras >= configHoras.major) provaDisponivelPara = 'Major';
-        } else if (cargoAtual === 'Major') {
-            horasNecessariasProxima = configHoras.coronel || 100;
-            if (totalHoras >= (configHoras.coronel || 100)) provaDisponivelPara = 'Coronel';
-        }
-
-        const horasFaltando = Math.max(0, (horasNecessariasProxima - totalHoras).toFixed(1));
-
+        const proxima = catalogoProvas.find(p => p.liberada) || null;
         res.json({
             success: true,
+            cargoAtual,
+            totalHoras,
             bloqueadoPorCooldown,
             horasRestantes: horasRestantesCooldown,
-            totalHoras: totalHoras.toFixed(1),
-            cargoAtual,
-            provaDisponivelPara,
-            horasFaltando,
+            provaDisponivelPara: proxima ? proxima.cargoAlvo : null,
             catalogoProvas
         });
     } catch (e) {
-        res.status(500).json({ success: false, message: 'Erro ao verificar status de provas.' });
+        console.error("Erro ao consultar status de provas:", e);
+        res.status(500).json({ success: false, message: 'Erro ao carregar provas.' });
     }
 });
 
@@ -4442,73 +4421,15 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
         // Gabaritos oficiais com progressão exata de 3 a 4 perguntas por cargo:
         // Sargento: 7 perguntas | Tenente: 11 perguntas (+4) | Major: 14 perguntas (+3) | Coronel: 18 perguntas (+4, prova suprema entre 15 e 20)
         let gabarito = {};
-        if (cargoAlvo === 'Sargento') {
-            gabarito = {
-                q1: 'b', // 5 minutos de formação
-                q2: 'b', // Apenas levantar mão
-                q3: 'c', // Regra de máscara no rádio
-                q4: 'a', // Saída de base comunicada
-                q5: 'b', // QSL, QAP, QTH, QTA
-                q6: 'b', // Armas no coldre
-                q7: 'a'  // Respeito à cadeia de comando
-            };
-        } else if (cargoAlvo === 'Tenente') {
-            gabarito = {
-                q1: 'c', // 7h semanais e máx 3 dias
-                q2: 'b', // Tratamento formal ao oficial
-                q3: 'c', // QSY, QSP, QTC, QRT
-                q4: 'a', // Antecedência de 24h e 10 policiais
-                q5: 'b', // QAP 1, QAP 2 e VTR
-                q6: 'b', // Punições de invasão (INA e FAIL)
-                q7: 'a', // Composição da patrulha mista (1 Ten, 1 Sarg, 1 Priv)
-                q8: 'c', // QRA, QTH, QRU
-                q9: 'b', // Proibição de celular e conversa paralela
-                q10: 'a', // Invasão ao PS das 08h-12h e 13h-00h
-                q11: 'c'  // Regra de reparo imediato de viatura
-            };
-        } else if (cargoAlvo === 'Major') {
-            gabarito = {
-                q1: 'a', // Pacificação às máfias e facções
-                q2: 'c', // QST, QSM, QTE, QSO
-                q3: 'b', // Inatividade 24h facção e 12h máfia
-                q4: 'c', // Traição militar / conluio
-                q5: 'b', // Formação em 5 min no C4/COPOM
-                q6: 'b', // Fiscalização de 7h e 3 dias
-                q7: 'b', // Maleta durante invasão no EB
-                q8: 'a', // Proibição de aliados
-                q9: 'b', // QRG, QTR, QTU
-                q10: 'c', // Procedimento disciplinar gravíssimo
-                q11: 'a', // Condução irresponsável e VTR particular
-                q12: 'b', // Pausa obrigatória na quinta das 22h-23h
-                q13: 'a', // Invasão de famílias ao EB proibida
-                q14: 'c'  // Fonia em silêncio (QRL) em formação
-            };
-        } else if (cargoAlvo === 'Coronel') {
-            // PROVA DE CORONEL SUPREMA (18 perguntas profundas cobrindo todo o regulamento e plantão de 3h)
-            gabarito = {
-                q1: 'c', // Horário regulamentar 17h às 02h e dispensa com líderes
-                q2: 'b', // Limite máximo de líderes (7 Coronéis + 1 General = 8)
-                q3: 'a', // Autonomia disciplinar sumária do Coronel e General
-                q4: 'c', // Plantão de Coronel (3h, até 3 vagas, aviso geral de liderança)
-                q5: 'b', // Relatório de recrutamento e fardamento com WhatsApp e level
-                q6: 'a', // Cap. 4.16 e 4.17 (Máscara e Saída de Base)
-                q7: 'c', // Cap. 5.1 e 5.2 (Formação 5 min e levantar mão)
-                q8: 'b', // Cap. 7.1 e 7.2 (7h semanais e 3 dias de ausência)
-                q9: 'b', // Códigos Q de tráfego e comando (QRL, QSL, QSY, QTR, QTC)
-                q10: 'a', // Sanções e proibição de teaser/cassetete em pacificação
-                q11: 'c', // Rebaixamento / Sanção por negligência do Coronel de Turno
-                q12: 'b', // Fiscalização de fardamento militar e identificação
-                q13: 'a', // Limite de 1 plantão ativo simultâneo por Coronel
-                q14: 'b', // Exclusividade de armas letais em operações
-                q15: 'c', // Regra de inatividade pós-vitória (24h facção / 12h máfia)
-                q16: 'a', // Vazamento de informações e conluio (exclusão sumária)
-                q17: 'b', // Procedimento de preenchimento e cobrança do relatório
-                q18: 'c'  // Supervisão das missões do efetivo durante o plantão
-            };
-        } else {
-            gabarito = { q1: 'a', q2: 'b', q3: 'b' };
+                let gabarito = { q1: 'b', q2: 'b', q3: 'c', q4: 'a', q5: 'b', q6: 'b', q7: 'a' };
+        const alvoNorm = String(cargoAlvo || '').toLowerCase();
+        if (alvoNorm.includes('tenente')) {
+            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c' });
+        } else if (alvoNorm.includes('major')) {
+            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c', q12: 'a', q13: 'b', q14: 'a' });
+        } else if (alvoNorm.includes('coronel')) {
+            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c', q12: 'a', q13: 'b', q14: 'a', q15: 'a', q16: 'b', q17: 'a', q18: 'c' });
         }
-
         let totalPerguntas = Object.keys(gabarito).length;
         let acertos = 0;
         for (const [chave, respEsperada] of Object.entries(gabarito)) {
