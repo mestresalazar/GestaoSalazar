@@ -2710,22 +2710,7 @@ app.post('/api/membro/turno/verificacao-prosseguir', async (req, res) => {
         _confirmacoesVerifEmCurso.add(chaveLock);
 
         const membro = await User.findOne(
-        );
-        if (!membro) {
-            return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
-        }
-        if (comprovante) {
-            membro.fotoComprovanteAtiva = comprovante;
-            await membro.save();
-        }
-        return res.json({ success: true, message: 'Verificação confirmada.' });
-    } catch (e) {
-        console.error('Erro em verificacao-prosseguir:', e);
-        return res.status(500).json({ success: false, message: 'Erro ao prosseguir verificação.' });
-    } finally {
-        _confirmacoesVerifEmCurso.delete(chaveLock);
-    }
-});
+            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i') } );
 // Endpoint mantido apenas para compatibilidade de rotas antigas
 app.post('/api/membro/turno/verificacao-hora', (req, res) => {
     res.json({
@@ -4429,76 +4414,3322 @@ app.get('/api/membro/provas/status/:nickname', async (req, res) => {
 
 app.post('/api/membro/provas/submeter', async (req, res) => {
     try {
-        const { nickname, cargoAlvo, respostas, gabaritoCliente } = req.body || {};
-        const nickLimpo = String(nickname || '').trim();
-        if (!nickLimpo) {
-            return res.status(400).json({ success: false, message: 'Nickname obrigatório para enviar a prova.' });
-        }
-        const membro = await User.findOne({ nickname: { $regex: '^' + nickLimpo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', $options: 'i' } });
-        if (!membro) {
-            return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
-        }
-        if (membro.cooldownProvaAte && new Date(membro.cooldownProvaAte) > new Date()) {
-            return res.status(429).json({ success: false, message: 'Aguarde o término do cooldown de 24h para realizar nova prova.' });
-        }
+        const { nickname, cargoAlvo, respostas } = req.body;
+        const membro = await User.findOne({ nickname: new RegExp('^' + nickname + '$', 'i') }, '_id cargo').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
 
-        const gabFonte = (gabaritoCliente && typeof gabaritoCliente === 'object') ? gabaritoCliente : {};
-        const chaves = Object.keys(gabFonte).slice(0, 10);
-        const totalPerguntas = chaves.length || 10;
+        // Gabaritos oficiais com progressão exata de 3 a 4 perguntas por cargo:
+        // Sargento: 7 perguntas | Tenente: 11 perguntas (+4) | Major: 14 perguntas (+3) | Coronel: 18 perguntas (+4, prova suprema entre 15 e 20)
+        let gabarito = {};
+        const alvoNorm = String(cargoAlvo || '').toLowerCase();
+        if (alvoNorm.includes('tenente')) {
+            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c' });
+        } else if (alvoNorm.includes('major')) {
+            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c', q12: 'a', q13: 'b', q14: 'a' });
+        } else if (alvoNorm.includes('coronel')) {
+            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c', q12: 'a', q13: 'b', q14: 'a', q15: 'a', q16: 'b', q17: 'a', q18: 'c' });
+        }
+        let totalPerguntas = Object.keys(gabarito).length;
         let acertos = 0;
-        for (const k of chaves) {
-            const respUser = respostas && respostas[k] !== undefined ? String(respostas[k]).trim().toLowerCase() : '';
-            const respGab = gabFonte[k] !== undefined ? String(gabFonte[k]).trim().toLowerCase() : '';
-            if (respGab && respUser === respGab) {
+        for (const [chave, respEsperada] of Object.entries(gabarito)) {
+            if (respostas && String(respostas[chave]).toLowerCase() === respEsperada) {
                 acertos++;
             }
         }
 
-        const percentual = Number(((acertos / totalPerguntas) * 100).toFixed(1));
-        const aprovado = percentual >= 70;
+        const aprovado = totalPerguntas > 0 ? (acertos / totalPerguntas) >= 0.7 : false;
 
         if (aprovado) {
-            membro.cooldownProvaAte = null;
-            await membro.save();
-            if (typeof enviarNotificacaoMembro === 'function') {
-                await enviarNotificacaoMembro(membro._id, {
-                    titulo: '🏅 Exame Aprovado!',
-                    mensagem: `Aprovado no exame para ${cargoAlvo || 'próximo cargo'} com ${acertos}/${totalPerguntas} acertos (${percentual}%, corte 70%).`,
-                    tag: 'resultado_prova_' + Date.now(),
-                    url: '/dashboard.html'
-                });
-            }
-            return res.json({
-                success: true,
-                aprovado: true,
-                acertos,
-                totalPerguntas,
-                percentual,
-                message: `Aprovado com ${acertos}/${totalPerguntas} acertos (${percentual}%, corte 70%)!`
+            await User.updateOne(
+                { _id: membro._id },
+                {
+                    $set: { cargo: cargoAlvo, cooldownProvaAte: null },
+                    $push: {
+                        historicoPromocoes: { novoCargo: cargoAlvo, cargoAnterior: membro.cargo, data: new Date() }
+                    }
+                }
+            );
+
+            // Notificação individual exclusiva de aprovação no exame
+            await enviarNotificacaoMembro(membro._id, {
+                titulo: '🎉 Aprovado no Exame Oficial!',
+                mensagem: `Parabéns! Foste aprovado no exame e promovido a <b>${cargoAlvo}</b>!`,
+                tag: 'aprovado_prova_' + Date.now(),
+                url: '/dashboard.html'
             });
+
+            const payloadExame = {
+                userId: membro._id,
+                _id: membro._id,
+                nickname: nickname,
+                cargo: cargoAlvo,
+                status: 'ativo'
+            };
+            io.emit('usuario:atualizado', payloadExame);
+            io.emit('operacional:atualizado', payloadExame);
+            io.emit('membro:promovido', payloadExame);
+            io.emit('atualizar_status_geral_tropa');
+            io.emit('atualizar_cargo_usuario', { nickname: nickname.toLowerCase(), novoCargo: cargoAlvo });
+            await registarLogAdmin(nickname, 'Aprovação em Exame', `Membro aprovado em exame e promovido a ${cargoAlvo}.`);
+            res.json({ success: true, aprovado: true, message: `Parabéns! Passaste na prova e foste promovido a ${cargoAlvo}!` });
         } else {
-            membro.cooldownProvaAte = new Date(Date.now() + 24 * 60 * 60 * 1000);
-            await membro.save();
-            if (typeof enviarNotificacaoMembro === 'function') {
-                await enviarNotificacaoMembro(membro._id, {
-                    titulo: '📝 Resultado do Exame',
-                    mensagem: `Exame finalizado com ${acertos}/${totalPerguntas} acertos (${percentual}%, corte 70%). Novo teste disponível em 24h.`,
-                    tag: 'resultado_prova_' + Date.now(),
-                    url: '/dashboard.html'
-                });
-            }
-            return res.json({
-                success: true,
-                aprovado: false,
-                acertos,
-                totalPerguntas,
-                percentual,
-                message: `Obtiveste ${acertos}/${totalPerguntas} acertos (${percentual}%). Exige-se 70% de aprovação. Cooldown de 24h ativado.`
+            const dataCooldown = new Date();
+            dataCooldown.setHours(dataCooldown.getHours() + 24);
+            await User.updateOne({ _id: membro._id }, { $set: { cooldownProvaAte: dataCooldown } });
+
+            await enviarNotificacaoMembro(membro._id, {
+                titulo: '📝 Resultado do Exame',
+                mensagem: `Exame finalizado com ${acertos}/${totalPerguntas} acertos. Novo teste disponível em 24h.`,
+                tag: 'resultado_prova_' + Date.now(),
+                url: '/dashboard.html'
             });
+
+            await registarLogAdmin(nickname, 'Reprovação em Exame', `Membro reprovado no exame para ${cargoAlvo}.`);
+            res.json({ success: true, aprovado: false, message: `Infelizmente obtiviste ${acertos}/${totalPerguntas} acertos. Cooldown de 24h ativado.` });
         }
     } catch (e) {
-        console.error('Erro ao submeter prova:', e);
-        return res.status(500).json({ success: false, message: 'Erro ao processar submissão da prova.' });
+        res.status(500).json({ success: false, message: 'Erro interno ao processar prova.' });
     }
+});
+
+async function obterConfigSorteio() {
+    let config = await ConfigSorteio.collection.findOne({ chave: 'sorteio_ativo' });
+    if (!config) {
+        const novoConfig = {
+            chave: 'sorteio_ativo',
+            ganhadoresCiclo: [],
+            dataUltimoReset: null,
+            dataUltimoResetUmTurno: null,
+            cicloReset: obterDataCicloBrasil()
+        };
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            { $set: novoConfig },
+            { upsert: true }
+        );
+        return novoConfig;
+    }
+    return config;
+}
+
+app.get('/api/admin/sorteio/status', async (req, res) => {
+    try {
+        const config = await obterConfigSorteio();
+        res.json({ success: true, agendamento: null, ganhadoresCiclo: config.ganhadoresCiclo || [] });
+    } catch (e) {
+        res.json({ success: true, agendamento: null, ganhadoresCiclo: [] });
+    }
+});
+
+app.get('/api/admin/sorteio/elegiveis', async (req, res) => {
+  try {
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+    const cicloAtual = obterDataCicloBrasil();
+
+    // Se o corte foi feito no mesmo ciclo operacional, respeita o timestamp do reset persistido
+    let dataCorte = null;
+    if (config.dataUltimoReset && config.cicloReset === cicloAtual) {
+        dataCorte = new Date(config.dataUltimoReset).getTime();
+    }
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.duracao': 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      let totalSegundos = 0;
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-25);
+      for (let i = 0; i < turnos.length; i++) {
+          const t = turnos[i];
+          const tempoTurno = new Date(t.data).getTime();
+          if (dataCorte && tempoTurno <= dataCorte) continue;
+          if (turnoEstaNoHorarioPermitido(t) && turnoPertenceAoCicloAtual(t)) {
+              totalSegundos += converterDuracaoParaSegundos(t.duracao);
+          }
+      }
+
+      return totalSegundos >= 7200;
+    });
+
+    res.json({ success: true, elegiveis: elegiveis.map(m => ({ id: m._id, nickname: m.nickname, cargo: m.cargo || 'Privado' })) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Erro ao carregar elegíveis.' });
+  }
+});
+
+async function executarResetCiclo(req, res) {
+    try {
+        const { adminNickname } = req.body || {};
+        const agora = new Date();
+        const cicloAtual = obterDataCicloBrasil();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            {
+                $set: {
+                    chave: 'sorteio_ativo',
+                    dataUltimoReset: agora,
+                    cicloReset: cicloAtual
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset de Elegíveis (2h+)', `Lista de elegíveis resetada com persistência por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Elegíveis de 2h+ resetados com sucesso no banco de dados!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar elegíveis: ' + e.message });
+    }
+}
+
+app.post('/api/admin/sorteio/resetar-ciclo', async (req, res) => {
+    try {
+        const { adminNickname } = req.body || {};
+        const agora = new Date();
+        const cicloAtual = obterDataCicloBrasil();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            {
+                $set: {
+                    chave: 'sorteio_ativo',
+                    ganhadoresCiclo: [],
+                    dataUltimoReset: agora,
+                    dataUltimoResetUmTurno: agora,
+                    cicloReset: cicloAtual
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset Geral de Sorteio', `Ciclo e ganhadores zerados por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Ciclo completo de sorteio resetado com sucesso!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar ciclo: ' + e.message });
+    }
+});
+
+app.post('/api/admin/sorteio/resetar-elegiveis', executarResetCiclo);
+
+app.post('/api/admin/sorteio/resetar-elegiveis-um-turno', async (req, res) => {
+    try {
+        const { adminNickname } = req.body || {};
+        const agora = new Date();
+        const cicloAtual = obterDataCicloBrasil();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            {
+                $set: {
+                    dataUltimoResetUmTurno: agora,
+                    cicloResetUmTurno: cicloAtual
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset de Elegíveis (1 Turno)', `Lista de elegíveis de 1 turno resetada no banco por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Elegíveis de 1 turno resetados com sucesso no banco de dados!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar elegíveis de 1 turno: ' + e.message });
+    }
+});
+
+app.post('/api/admin/sorteio/realizar', async (req, res) => {
+  try {
+    const { premios, adminNickname } = req.body;
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+    const dataCorte = config.dataUltimoReset ? new Date(config.dataUltimoReset).getTime() : null;
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.duracao': 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      let totalSegundos = 0;
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-25);
+      for (let i = 0; i < turnos.length; i++) {
+          const t = turnos[i];
+          if (dataCorte && new Date(t.data).getTime() <= dataCorte) continue;
+          if (turnoEstaNoHorarioPermitido(t) && turnoPertenceAoCicloAtual(t)) {
+              totalSegundos += converterDuracaoParaSegundos(t.duracao);
+          }
+      }
+
+      return totalSegundos >= 7200;
+    });
+
+    if (elegiveis.length === 0) {
+        return res.json({ success: false, message: 'Não há elegíveis disponíveis no momento.' });
+    }
+
+    const premiosLista = premios ? premios.split(',').map(p => p.trim()).filter(Boolean) : ['Prêmio Oficial'];
+    const premioSorteado = premiosLista[0] || 'Prêmio Oficial';
+
+    const indiceVencedor = Math.floor(Math.random() * elegiveis.length);
+    const vencedor = elegiveis[indiceVencedor];
+    const vencedorLower = vencedor.nickname.toLowerCase().trim();
+
+    await ConfigSorteio.collection.updateOne(
+        { chave: 'sorteio_ativo' },
+        { $addToSet: { ganhadoresCiclo: vencedorLower } },
+        { upsert: true }
+    );
+
+    const participantesNomes = elegiveis.map(e => e.nickname);
+
+    // Se o prêmio for monetário (ex: R$ 50.000), credita na carteira digital do ganhador
+    const matchValorPremio = String(premioSorteado).replace(/\./g, '').match(/R?\$?\s*(\d+)/i);
+    let valorMonetarioAdicionado = 0;
+    if (matchValorPremio && matchValorPremio[1]) {
+        valorMonetarioAdicionado = parseInt(matchValorPremio[1], 10) || 0;
+    }
+
+    const updateGanhador = {
+        $push: {
+            historicoSorteios: { premio: premioSorteado, data: new Date() },
+            caixaEntrada: {
+                titulo: '🏆 Vencedor da Roleta Oficial!',
+                mensagem: `Parabéns! Foste sorteado na roleta oficial de 2h e ganhaste: <b>${premioSorteado}</b>!`,
+                data: new Date()
+            }
+        }
+    };
+
+    if (valorMonetarioAdicionado > 0) {
+        updateGanhador.$inc = { carteiraSaldo: valorMonetarioAdicionado };
+    }
+
+    await User.updateOne({ _id: vencedor._id }, updateGanhador);
+
+    // Dispara Web Push limpo e exclusivo para o vencedor se possuir subscription ativa
+    try {
+        const ganhadorComPush = await User.findById(vencedor._id, 'pushSubscription').lean();
+        if (ganhadorComPush && ganhadorComPush.pushSubscription && ganhadorComPush.pushSubscription.endpoint) {
+            const pushPayload = JSON.stringify({
+                id: 'sorteio_vencedor_' + Date.now(),
+                tag: 'sorteio_vencedor',
+                title: '🏆 PARABÉNS! VOCÊ FOI SORTEADO!',
+                body: `Você venceu a roleta oficial e ganhou: ${premioSorteado}!`,
+                url: '/dashboard.html'
+            });
+            webpush.sendNotification(ganhadorComPush.pushSubscription, pushPayload).catch(async (err) => {
+                if (err.statusCode === 410 || err.statusCode === 404) {
+                    await User.updateOne({ _id: vencedor._id }, { $unset: { pushSubscription: 1 } });
+                }
+            });
+        }
+    } catch (ePush) {
+        console.warn("Aviso ao enviar push ao ganhador:", ePush.message);
+    }
+
+    io.emit('girar_roleta_ao_vivo', {
+        participantes: participantesNomes,
+        vencedor: vencedor.nickname,
+        cargoVencedor: vencedor.cargo || 'Privado',
+        indiceVencedor: indiceVencedor,
+        premio: premioSorteado
+    });
+
+    io.emit('vencedor_sorteio_notificacao', {
+        nickname: vencedor.nickname,
+        premio: premioSorteado,
+        modalidade: 'Roleta Oficial (2h+)'
+    });
+    io.emit('atualizar_status_geral_tropa');
+
+    await registarLogAdmin(adminNickname || 'Comando', 'Giro da Roleta Oficial', `Vencedor: ${vencedor.nickname} | Prêmio: ${premioSorteado} (Realizado por ${adminNickname || 'Comando'})`);
+
+    res.json({
+        success: true,
+        ganhadores: [{ nickname: vencedor.nickname, cargo: vencedor.cargo, premio: premioSorteado }]
+    });
+  } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao realizar sorteio na roleta: ' + e.message });
+  }
+});
+
+app.get('/api/admin/sorteio/elegiveis-um-turno', async (req, res) => {
+  try {
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+    const cicloAtual = obterDataCicloBrasil();
+
+    let dataCorte = null;
+    if (config.dataUltimoResetUmTurno && config.cicloResetUmTurno === cicloAtual) {
+        dataCorte = new Date(config.dataUltimoResetUmTurno).getTime();
+    }
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-20);
+
+      return turnos.some(t => {
+          const tempoTurno = new Date(t.data).getTime();
+          if (dataCorte && tempoTurno <= dataCorte) return false;
+          return turnoPertenceAoCicloAtual(t);
+      });
+    });
+
+    res.json({ success: true, elegiveis: elegiveis.map(m => ({ id: m._id, nickname: m.nickname, cargo: m.cargo || 'Privado' })) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Erro ao carregar elegíveis de 1 turno.' });
+  }
+});
+
+app.post('/api/admin/sorteio/realizar-um-turno', async (req, res) => {
+  try {
+    const { premios, adminNickname } = req.body;
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-20);
+
+      return turnos.some(t => turnoPertenceAoCicloAtual(t));
+    });
+
+    if (elegiveis.length === 0) {
+        return res.json({ success: false, message: 'Não há operacionais elegíveis (com turnos hoje e que ainda não ganharam) disponíveis no momento.' });
+    }
+
+    const premiosLista = premios ? premios.split(',').map(p => p.trim()).filter(Boolean) : ['Prêmio Oficial'];
+    const premioSorteado = premiosLista[0] || 'Prêmio Oficial';
+
+    const indiceVencedor = Math.floor(Math.random() * elegiveis.length);
+    const vencedor = elegiveis[indiceVencedor];
+    const vencedorLower = vencedor.nickname.toLowerCase().trim();
+
+    await ConfigSorteio.collection.updateOne(
+        { chave: 'sorteio_ativo' },
+        { $addToSet: { ganhadoresCiclo: vencedorLower } },
+        { upsert: true }
+    );
+
+    // Se o prêmio for monetário, credita na carteira digital do ganhador
+    const matchValorPremio1T = String(premioSorteado).replace(/\./g, '').match(/R?\$?\s*(\d+)/i);
+    let valorMonetario1T = 0;
+    if (matchValorPremio1T && matchValorPremio1T[1]) {
+        valorMonetario1T = parseInt(matchValorPremio1T[1], 10) || 0;
+    }
+
+    const updateGanhador1T = {
+        $push: {
+            historicoSorteios: { premio: premioSorteado, data: new Date() },
+            caixaEntrada: {
+                titulo: '🏆 Vencedor da Roleta (1 Turno Hoje)!',
+                mensagem: `Parabéns! Foste sorteado na roleta diária de 1 turno e ganhaste: <b>${premioSorteado}</b>!`,
+                data: new Date()
+            }
+        }
+    };
+
+    if (valorMonetario1T > 0) {
+        updateGanhador1T.$inc = { carteiraSaldo: valorMonetario1T };
+    }
+
+    await User.updateOne({ _id: vencedor._id }, updateGanhador1T);
+
+    // Envia Web Push para o vencedor se ativo
+    try {
+        const ganhadorComPush = await User.findById(vencedor._id, 'pushSubscription').lean();
+        if (ganhadorComPush && ganhadorComPush.pushSubscription && ganhadorComPush.pushSubscription.endpoint) {
+            const pushPayload = JSON.stringify({
+                id: 'sorteio_1turno_' + Date.now(),
+                tag: 'sorteio_vencedor',
+                title: '🏆 PARABÉNS! VOCÊ FOI SORTEADO!',
+                body: `Você venceu o sorteio diário de 1 turno e ganhou: ${premioSorteado}!`,
+                url: '/dashboard.html'
+            });
+            webpush.sendNotification(ganhadorComPush.pushSubscription, pushPayload).catch(async (err) => {
+                if (err.statusCode === 410 || err.statusCode === 404) {
+                    await User.updateOne({ _id: vencedor._id }, { $unset: { pushSubscription: 1 } });
+                }
+            });
+        }
+    } catch (ePush) {
+        console.warn("Aviso ao enviar push ao ganhador de 1 turno:", ePush.message);
+    }
+
+    io.emit('vencedor_sorteio_notificacao', {
+        nickname: vencedor.nickname,
+        premio: premioSorteado,
+        modalidade: 'Sorteio de 1 Turno'
+    });
+    io.emit('atualizar_status_geral_tropa');
+
+    await registarLogAdmin(adminNickname || 'Comando', 'Giro Roleta 1 Turno Hoje', `Vencedor: ${vencedor.nickname} | Prêmio: ${premioSorteado} (Realizado por ${adminNickname || 'Comando'})`);
+
+    res.json({
+        success: true,
+        ganhadores: [{ nickname: vencedor.nickname, cargo: vencedor.cargo, premio: premioSorteado }]
+    });
+  } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao realizar sorteio: ' + e.message });
+  }
+});
+
+const usuariosOnline = {};
+io.on('connection', (socket) => {
+  socket.on('entrar_sala', (data) => {
+    let salaId = typeof data === 'string' ? data : (data.salaId || 'sala_geral_salazar');
+    let nickname = typeof data === 'string' ? 'Operacional' : (data.nickname || 'Operacional');
+    let cargo = typeof data === 'string' ? 'Privado' : (data.cargo || 'Privado');
+
+    socket.join(salaId);
+    usuariosOnline[socket.id] = { nickname, cargo, salaId };
+    atualizarEstadoOperacional(salaId);
+  });
+
+  socket.on('chat_mensagem', (data) => { io.to(data.salaId).emit('receber_mensagem', data); });
+
+  socket.on('entrar_canal_voz', (data) => {
+    let salaVozId = (data && data.salaId) ? data.salaId : 'sala_geral_salazar';
+    socket.join(salaVozId);
+    socket.nicknameVoz = (data && data.nickname) ? data.nickname : 'Operacional';
+    socket.cargoVoz = (data && data.cargo) ? data.cargo : 'Privado';
+    socket.salaVozId = salaVozId;
+
+    const lista = obterUtilizadoresVoz(salaVozId);
+    io.emit('utilizadores_no_voz', { salaId: salaVozId, usuarios: lista });
+  });
+
+  socket.on('obter_participantes_voz', (data) => {
+    let salaVozId = (data && data.salaId) ? data.salaId : 'sala_geral_salazar';
+    socket.emit('utilizadores_no_voz', { salaId: salaVozId, usuarios: obterUtilizadoresVoz(salaVozId) });
+  });
+
+  socket.on('sinal_WebRTC', (data) => {
+    if (data && data.to) {
+      io.to(data.to).emit('sinal_WebRTC', { from: socket.id, signal: data.signal });
+    }
+  });
+
+  socket.on('admin_mutar_membro', ({ targetSocketId, mutado }) => {
+    io.to(targetSocketId).emit('forcar_mute_servidor', { mutado });
+  });
+
+  socket.on('sair_canal_voz', () => {
+    if (socket.salaVozId) {
+      const sala = socket.salaVozId;
+      socket.leave(sala);
+      socket.salaVozId = null;
+      socket.nicknameVoz = null;
+      socket.cargoVoz = null;
+      io.emit('utilizadores_no_voz', { salaId: sala, usuarios: obterUtilizadoresVoz(sala) });
+    }
+  });
+
+  socket.on('disconnect', () => {
+    const user = usuariosOnline[socket.id];
+    if (user) {
+      delete usuariosOnline[socket.id];
+      atualizarEstadoOperacional(user.salaId);
+    }
+
+    if (socket.salaVozId) {
+      const sala = socket.salaVozId;
+      socket.leave(sala);
+      socket.salaVozId = null;
+      socket.nicknameVoz = null;
+      socket.cargoVoz = null;
+      io.emit('utilizadores_no_voz', { salaId: sala, usuarios: obterUtilizadoresVoz(sala) });
+    }
+  });
+});
+
+function obterUtilizadoresVoz(salaVozId) {
+  const socketsNaSala = io.sockets.adapter.rooms.get(salaVozId);
+  if (!socketsNaSala) return [];
+
+  const lista = [];
+  for (const socketId of socketsNaSala) {
+      const s = io.sockets.sockets.get(socketId);
+      if (s && s.nicknameVoz) {
+          lista.push({ id: s.id, nickname: s.nicknameVoz, cargo: s.cargoVoz || 'Privado' });
+      }
+  }
+  return lista;
+}
+
+// Endpoint para consulta imediata de quem está no canal de voz sem depender de eventos passados
+app.get('/api/voz/participantes/:salaId', (req, res) => {
+  const salaId = req.params.salaId || 'sala_geral_salazar';
+  res.json({ success: true, salaId, usuarios: obterUtilizadoresVoz(salaId) });
+});
+
+async function atualizarEstadoOperacional(salaId) {
+  const conexõesNaSala = Object.values(usuariosOnline).filter(u => u.salaId === salaId);
+  const unicosMap = {};
+  conexõesNaSala.forEach(u => { unicosMap[u.nickname] = u; });
+  const listaFormatada = Object.values(unicosMap);
+  io.to(salaId).emit('atualizar_usuarios_online', listaFormatada);
+  io.emit('atualizar_status_adm', listaFormatada);
+}
+
+const PORT = process.env.PORT || 10000;
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Servidor rodando na porta ${PORT} 🚀`);
+});
+            '_id nickname emPlantao estadoTurno inicioPlantao segundosAcumulados comprovantesTurnoAtivo'
+
+        if (!membro || (!membro.emPlantao && membro.estadoTurno === 'parado')) {
+            return res.status(400).json({ success: false, message: 'Nenhum plantão ativo encontrado para validar.' });
+        }
+
+        const agoraMs = Date.now();
+        let segundosAtivosReais = Number(membro.segundosAcumulados || 0);
+        if (membro.estadoTurno === 'ativo' && membro.inicioPlantao) {
+            const decorrido = calcularSegundosValidosNoHorario(membro.inicioPlantao, agoraMs);
+            if (decorrido > 0) segundosAtivosReais += decorrido;
+        }
+
+        const cicloHora = obterCicloHoraAtual(segundosAtivosReais);
+        if (jaConfirmouCicloHora(membro, cicloHora)) {
+            return res.json({
+                success: true,
+                jaConfirmado: true,
+                cicloHora,
+                message: `Verificação do ciclo de ${cicloHora}h já confirmada anteriormente.`,
+                segundosAcumulados: segundosAtivosReais
+            });
+        }
+
+        const comprovanteItem = {
+            data: new Date(agoraMs),
+            tipo: `Verificação 1 Hora - Ciclo ${cicloHora}h Autorizado`,
+            foto: (comprovante && String(comprovante).length < 250000) ? comprovante : 'Verificação confirmada pelo operacional'
+        };
+
+        const atualizacaoSet = {
+            comprovantesTurnoAtivo: comprovanteItem
+        };
+        if (membro.estadoTurno === 'pausado') {
+            atualizacaoSet.estadoTurno = 'ativo';
+            atualizacaoSet.inicioPlantao = new Date(agoraMs);
+            atualizacaoSet.segundosAcumulados = segundosAtivosReais;
+        }
+
+        await User.updateOne(
+            { _id: membro._id },
+            {
+                $push: {
+                    comprovantesTurnoAtivo: {
+                        $each: [comprovanteItem],
+                        $slice: -12
+                    }
+                },
+                ...(membro.estadoTurno === 'pausado' ? { $set: { estadoTurno: 'ativo', inicioPlantao: new Date(agoraMs), segundosAcumulados: segundosAtivosReais } } : {})
+            }
+        );
+
+        const tsRef = membro.inicioPlantao ? new Date(membro.inicioPlantao).getTime() : agoraMs;
+        avisosPrevios1hDisparados.delete(`${String(membro._id)}_${tsRef}_aviso_${cicloHora}h`);
+        verificacoesSolicitadas1h.delete(`${String(membro._id)}_${tsRef}_verif_${cicloHora}h`);
+
+        await registarLogAdmin(
+            membro.nickname,
+            'Verificação de 1h Concluída',
+            `Operacional ${membro.nickname} confirmou o ciclo de ${cicloHora}h às ${converterSegundosParaDuracao(segundosAtivosReais)}.`
+        );
+
+        io.emit('atualizar_estado_turno_usuario', {
+            nickname: membro.nickname.toLowerCase().trim(),
+            verificacao1hConcluida: true,
+            verificacao3hConcluida: true,
+            estadoTurno: 'ativo'
+        });
+        io.emit('atualizar_status_geral_tropa');
+
+        res.json({
+            success: true,
+            cicloHora,
+            message: `Verificação do ciclo de ${cicloHora}h confirmada com sucesso! Turno ativo normalmente.`,
+            segundosAcumulados: segundosAtivosReais
+        });
+    } catch (e) {
+        console.error("Erro na verificação de 1 hora para prosseguir:", e);
+        res.status(500).json({ success: false, message: 'Erro ao validar continuidade do turno.' });
+    } finally {
+        if (chaveLock) _confirmacoesVerifEmCurso.delete(chaveLock);
+    }
+});
+
+// Endpoint mantido apenas para compatibilidade de rotas antigas
+app.post('/api/membro/turno/verificacao-hora', (req, res) => {
+    res.json({
+        success: true,
+        message: 'O turno utiliza apenas 1 print no check-in e 1 print no check-out.'
+    });
+});
+
+// --- ROTA DE CHECK-OUT E REGISTO DE TURNO (INTEGRADA COM BATEPONTO) ---
+app.post('/api/membro/turno', async (req, res) => {
+    try {
+        const { nickname, duracao, segundosTotais, fotoComprovante, comprovantesVerificacao } = req.body;
+        if (!nickname) return res.status(400).json({ success: false, message: 'Nickname não fornecido.' });
+
+        const membroDoc = await User.findOne(
+            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i')},
+            '_id nickname cargo emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva comprovantesTurnoAtivo'
+        );
+        if (!membroDoc) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        // Trava estrita contra duplicidade: se o turno já foi encerrado e computado, rejeita nova inserção
+        if (membroDoc.estadoTurno === 'parado' && !membroDoc.emPlantao) {
+            return res.status(400).json({
+                success: false,
+                jaFinalizado: true,
+                message: 'Este turno já foi finalizado e registrado no sistema anteriormente.'
+            });
+        }
+
+        const agoraServidor = new Date();
+        let dataInicioReal = null;
+
+        if (membroDoc.inicioPlantao && !isNaN(new Date(membroDoc.inicioPlantao).getTime())) {
+            dataInicioReal = new Date(membroDoc.inicioPlantao);
+        } else if (req.body.inicioPlantao && !isNaN(new Date(req.body.inicioPlantao).getTime())) {
+            dataInicioReal = new Date(req.body.inicioPlantao);
+        }
+
+        // Validação estrita: cálculo no servidor pela diferença real de timestamps em America/Sao_Paulo
+        let segundosValidosServidor = Number(membroDoc.segundosAcumulados || 0);
+        if (membroDoc.estadoTurno === 'ativo' && membroDoc.inicioPlantao) {
+            const decorridoJanela = calcularSegundosValidosNoHorario(membroDoc.inicioPlantao, agoraServidor.getTime());
+            if (decorridoJanela > 0) segundosValidosServidor += decorridoJanela;
+        }
+
+        let segundosCliente = parseInt(segundosTotais, 10) || 0;
+        if (segundosCliente <= 0 && duracao) {
+            segundosCliente = converterDuracaoParaSegundos(duracao);
+        }
+
+        // Blindagem contra manipulação ou horas infladas: prevalece a apuração estrita dos timestamps no servidor
+        let segundosFinais = segundosValidosServidor;
+        if (segundosCliente > 0 && segundosValidosServidor > 0) {
+            // Permite no máximo pequena oscilação de 15 segundos decorrente de latência de rede
+            segundosFinais = Math.min(segundosCliente, segundosValidosServidor + 15);
+        } else if (segundosValidosServidor <= 0 && segundosCliente > 0) {
+            segundosFinais = segundosCliente;
+        }
+
+        // REGRA DE CONGELAMENTO EM 3 HORAS (10.800 SEGUNDOS) ATÉ CONFIRMAÇÃO:
+        // Se a verificação foi confirmada, conta todo o tempo ativo real sem teto de 3h.
+        // Se não foi confirmada, trava rigorosamente em no máximo 10.800s (03:00:00).
+        const LIMITE_3H_SEGUNDOS = 3 * 3600;
+        const comprovantesRecebidos = Array.isArray(comprovantesVerificacao) ? comprovantesVerificacao : [];
+        const comprovantesBanco = Array.isArray(membroDoc.comprovantesTurnoAtivo) ? membroDoc.comprovantesTurnoAtivo : [];
+        const teveVerificacao3h = comprovantesRecebidos.some(c => String(c.tipo || '').includes('3 Horas')) ||
+            comprovantesBanco.some(c => String(c.tipo || '').includes('3 Horas'));
+
+        if (segundosFinais >= LIMITE_3H_SEGUNDOS && !teveVerificacao3h) {
+            segundosFinais = LIMITE_3H_SEGUNDOS;
+        }
+
+        if (segundosFinais < 5) {
+            segundosFinais = 5;
+        }
+
+        // Se dataInicioReal estiver ausente/inválida, for posterior ao fim ou o intervalo bruto for menor que o tempo homologado (ex.: pausa/retomada), alinha pelo tempo real executado
+        const intervaloBrutoSegs = (dataInicioReal && !isNaN(dataInicioReal.getTime()))
+            ? Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000)
+            : 0;
+        if (!dataInicioReal || isNaN(dataInicioReal.getTime()) || dataInicioReal.getTime() >= agoraServidor.getTime() || intervaloBrutoSegs < segundosFinais) {
+            dataInicioReal = new Date(agoraServidor.getTime() - (segundosFinais * 1000));
+        }
+
+        const duracaoFormatada = converterSegundosParaDuracao(segundosFinais);
+        const comprovanteFinal = (fotoComprovante && String(fotoComprovante).trim() !== '')
+            ? fotoComprovante
+            : (membroDoc.fotoComprovanteAtiva || 'Comprovante Padrão / Validado');
+
+        const listaComprovantes = Array.isArray(comprovantesVerificacao) && comprovantesVerificacao.length > 0
+            ? comprovantesVerificacao
+            : (Array.isArray(membroDoc.comprovantesTurnoAtivo) ? membroDoc.comprovantesTurnoAtivo : []);
+
+        // Calcula a posição no ranking e o total resultante após a homologação
+        const resumoRank = await obterPosicaoEResumoRanking(nickname);
+
+        const intervaloSegs = Math.max(0, Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000));
+        const intervaloFormatado = converterSegundosParaDuracao(intervaloSegs);
+
+        const diferencaPausaSegundos = Math.max(0, intervaloSegs - segundosFinais);
+        const pausaTexto = diferencaPausaSegundos > 30 ? converterSegundosParaDuracao(diferencaPausaSegundos) : '00:00:00';
+
+        const novoTurno = {
+            data: agoraServidor,
+            inicioEm: dataInicioReal,
+            fimEm: agoraServidor,
+            duracao: duracaoFormatada,
+            segundosTotais: segundosFinais,
+            posicaoRanking: resumoRank.posicao,
+            totalAcumuladoFormatado: resumoRank.totalFormatado,
+            ajustePausaFormatado: pausaTexto,
+            motivoEncerramento: 'Check-out pelo Operacional',
+            fotoComprovante: comprovanteFinal,
+            comprovantesVerificacao: listaComprovantes
+        };
+
+        // 1. Atualiza no User com trava atômica de estado para impedir gravação duplicada
+        try {
+            const resUpdateUser = await User.updateOne(
+                { _id: membroDoc._id, $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
+                {
+                    $push: {
+                        historicoTurnos: {
+                            $each: [novoTurno],
+                            $slice: -60
+                        }
+                    },
+                    $set: {
+                        emPlantao: false,
+                        estadoTurno: 'parado',
+                        inicioPlantao: null,
+                        segundosAcumulados: 0,
+                        fotoComprovanteAtiva: '',
+                        comprovantesTurnoAtivo: []
+                    }
+                }
+            );
+
+            if (resUpdateUser.matchedCount === 0) {
+                return res.status(400).json({
+                    success: false,
+                    jaFinalizado: true,
+                    message: 'O turno já havia sido encerrado e salvo no sistema.'
+                });
+            }
+        } catch (errTurnoUser) {
+            if (errTurnoUser.code === 10334 || String(errTurnoUser.message).includes('16793600') || String(errTurnoUser.message).includes('BSONObj size')) {
+                await limparDocumentoUsuarioSobrecarga(membroDoc._id);
+                const resRetry = await User.updateOne(
+                    { _id: membroDoc._id, $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
+                    {
+                        $push: {
+                            historicoTurnos: {
+                                $each: [novoTurno],
+                                $slice: -60
+                            }
+                        },
+                        $set: {
+                            emPlantao: false,
+                            estadoTurno: 'parado',
+                            inicioPlantao: null,
+                            segundosAcumulados: 0,
+                            fotoComprovanteAtiva: '',
+                            comprovantesTurnoAtivo: []
+                        }
+                    }
+                );
+                if (resRetry.matchedCount === 0) {
+                    return res.status(400).json({
+                        success: false,
+                        jaFinalizado: true,
+                        message: 'O turno já havia sido encerrado e salvo no sistema.'
+                    });
+                }
+            } else {
+                throw errTurnoUser;
+            }
+        }
+
+        // 2. Persiste e acumula no modelo BatePonto na etapa regulamentar
+        const dataInicioRef = membroDoc.inicioPlantao ? new Date(membroDoc.inicioPlantao) : new Date();
+        const etapaDeterminada = obterEtapaHorarioBrasilia(dataInicioRef) || obterEtapaHorarioBrasilia(new Date()) || 1;
+        const dataCiclo = obterDataCicloBrasil(dataInicioRef.getTime());
+
+        try {
+            const pontoExistente = await BatePonto.findOne({ usuario: membroDoc._id, data: dataCiclo, etapa: etapaDeterminada });
+            let segundosTotaisEtapa = segundosFinais;
+            if (pontoExistente && pontoExistente.segundosTotais && !pontoExistente.emAndamento) {
+                segundosTotaisEtapa += pontoExistente.segundosTotais;
+            }
+            const duracaoEtapaFormatada = converterSegundosParaDuracao(segundosTotaisEtapa);
+
+            await BatePonto.findOneAndUpdate(
+                { usuario: membroDoc._id, data: dataCiclo, etapa: etapaDeterminada },
+                {
+                    $set: {
+                        nickname: membroDoc.nickname,
+                        status: 'presente',
+                        duracao: duracaoEtapaFormatada,
+                        segundosTotais: segundosTotaisEtapa,
+                        fotoComprovante: comprovanteFinal,
+                        emAndamento: false,
+                        dataRegistro: new Date()
+                    }
+                },
+                { upsert: true, returnDocument: 'after' }
+            );
+        } catch (errBatePonto) {
+            console.error("Aviso ao persistir no BatePonto:", errBatePonto.message);
+        }
+
+        const inicioBrtStr = dataInicioReal.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+        const fimBrtStr = agoraServidor.toLocaleTimeString('pt-BR', { timeZone: 'America/Sao_Paulo', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+        io.emit('operacional:turno_atualizado', {
+            nickname: String(nickname).toLowerCase().trim(),
+            estadoTurno: 'parado',
+            emPlantao: false,
+            duracao: duracaoFormatada,
+            segundosTotais: segundosFinais
+        });
+        io.emit('atualizar_estado_turno_usuario', { nickname: String(nickname).toLowerCase().trim(), estadoTurno: 'parado', emPlantao: false });
+        io.emit('ranking:atualizado');
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(
+            membroDoc.nickname,
+            'Registo de Turno',
+            `Início: ${inicioBrtStr} | Fim: ${fimBrtStr} (Brasília) | Intervalo: ${intervaloFormatado} | Duração homologada: ${duracaoFormatada} | Verificações: ${listaComprovantes.length} | Etapa ${etapaDeterminada}`
+        );
+
+        res.json({
+            success: true,
+            message: 'Turno validado e registado com sucesso!',
+            turno: novoTurno,
+            etapa: etapaDeterminada
+        });
+    } catch (error) {
+        console.error("Erro ao guardar turno:", error);
+        res.status(500).json({ success: false, message: 'Erro ao guardar turno: ' + error.message });
+    }
+});
+
+// --- ROTAS DE GESTÃO DE CARTEIRA E MISSÕES PELO ADMIN ---
+// --- LISTA GERAL DE SALDOS E CARTEIRAS PARA O PAINEL ADM ---
+app.get('/api/admin/carteiras', async (req, res) => {
+    try {
+        const membros = await User.find({}, 'nickname cargo status carteiraSaldo').lean();
+        const lista = membros.map(m => ({
+            _id: m._id,
+            nickname: m.nickname,
+            cargo: m.cargo || 'Privado',
+            status: m.status || 'ativo',
+            saldo: typeof m.carteiraSaldo === 'number' ? m.carteiraSaldo : 0
+        }));
+
+        // Ordena por maior saldo primeiro
+        lista.sort((a, b) => b.saldo - a.saldo);
+
+        const totalAcumuladoGeral = lista.reduce((acc, curr) => acc + curr.saldo, 0);
+
+        res.json({
+            success: true,
+            totalAcumuladoGeral,
+            totalMembros: lista.length,
+            carteiras: lista
+        });
+    } catch (e) {
+        console.error("Erro ao listar carteiras:", e);
+        res.status(500).json({ success: false, message: 'Erro ao carregar lista de carteiras.' });
+    }
+});
+
+app.get('/api/admin/membro/carteira/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        let query = { _id: id };
+        if (!id.match(/^[0-9a-fA-F]{24}$/)) {
+            query = { nickname: new RegExp('^' + decodeURIComponent(id) + '$', 'i') };
+        }
+
+        const membro = await User.findOne(query, 'nickname cargo carteiraSaldo historicoMissoes').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        res.json({
+            success: true,
+            nickname: membro.nickname,
+            cargo: membro.cargo || 'Privado',
+            saldo: membro.carteiraSaldo !== undefined ? membro.carteiraSaldo : 0,
+            historicoMissoes: membro.historicoMissoes || []
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao carregar carteira do membro.' });
+    }
+});
+
+app.put('/api/admin/membro/carteira/resetar/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { adminNickname } = req.body;
+
+        const membro = await User.findById(id, 'nickname carteiraSaldo').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        const saldoPago = membro.carteiraSaldo || 0;
+
+        await User.updateOne(
+            { _id: id },
+            { $set: { carteiraSaldo: 0 } }
+        );
+
+        // Notificação individual exclusiva de pagamento para o membro beneficiado
+        await enviarNotificacaoMembro(membro._id, {
+            titulo: '💰 Pagamento de Saldo Efetuado!',
+            mensagem: `O Comando efetuou o pagamento do seu saldo acumulado de <b>R$ ${saldoPago.toLocaleString('pt-BR')}</b>. A carteira foi reiniciada para R$ 0,00.`,
+            tag: 'pagamento_carteira_' + Date.now(),
+            url: '/dashboard.html'
+        });
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Pagamento de Carteira', `Efetuado pagamento de R$ ${saldoPago} para ${membro.nickname} e saldo zerado.`);
+
+        res.json({ success: true, message: `Pagamento registado e carteira de ${membro.nickname} zerada com sucesso!` });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao processar pagamento.' });
+    }
+});
+
+// --- ROTAS DE CONFIGURAÇÃO DE HORAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) ---
+async function obterConfigHorasProvas() {
+    let config = await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' });
+    if (!config) {
+        return { sargento: 10, tenente: 30, major: 50, coronel: 100 };
+    }
+    return {
+        sargento: typeof config.sargento === 'number' ? config.sargento : 10,
+        tenente: typeof config.tenente === 'number' ? config.tenente : 30,
+        major: typeof config.major === 'number' ? config.major : 50,
+        coronel: typeof config.coronel === 'number' ? config.coronel : 100
+    };
+}
+
+app.get('/api/admin/config/provas-horas', async (req, res) => {
+    try {
+        const horas = await obterConfigHorasProvas();
+        res.json({ success: true, ...horas });
+    } catch (e) {
+        console.error("Erro ao buscar configuração de horas das provas:", e);
+        res.json({ success: true, sargento: 10, tenente: 30, major: 50, coronel: 100 });
+    }
+});
+
+app.post('/api/admin/config/provas-horas', async (req, res) => {
+    try {
+        const { adminNickname, sargento, tenente, major, coronel } = req.body;
+
+        const valSarg = Math.max(1, parseInt(sargento, 10) || 10);
+        const valTen = Math.max(1, parseInt(tenente, 10) || 30);
+        const valMaj = Math.max(1, parseInt(major, 10) || 50);
+        const valCor = Math.max(1, parseInt(coronel, 10) || 100);
+
+        if (adminNickname) {
+            const adminUser = await User.findOne({ nickname: new RegExp('^' + adminNickname + '$', 'i') }, 'role cargo').lean();
+            const cargoAdmin = adminUser ? (adminUser.cargo || '') : '';
+            const ehAdminValido = adminUser && (adminUser.role === 'admin' || cargoAdmin === 'General' || cargoAdmin === 'Coronel All');
+            if (!ehAdminValido) {
+                return res.status(403).json({ success: false, message: 'Acesso negado. Apenas o Comando Superior pode alterar as horas das provas.' });
+            }
+        }
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'config_provas_horas' },
+            {
+                $set: {
+                    chave: 'config_provas_horas',
+                    sargento: valSarg,
+                    tenente: valTen,
+                    major: valMaj,
+                    coronel: valCor,
+                    atualizadoPor: adminNickname || 'Comando',
+                    data: new Date()
+                }
+            },
+            { upsert: true }
+        );
+
+        await registarLogAdmin(
+            adminNickname || 'Comando',
+            'Configurou Horas de Exame',
+            `Horas exigidas: Sargento (${valSarg}h), Tenente (${valTen}h), Major (${valMaj}h), Coronel (${valCor}h)`
+        );
+
+        io.emit('atualizar_config_provas', { sargento: valSarg, tenente: valTen, major: valMaj, coronel: valCor });
+        io.emit('atualizar_status_geral_tropa');
+
+        res.json({
+            success: true,
+            message: 'Horas mínimas para exames salvas com sucesso!',
+            horas: { sargento: valSarg, tenente: valTen, major: valMaj, coronel: valCor }
+        });
+    } catch (e) {
+        console.error("Erro ao salvar horas das provas:", e);
+        res.status(500).json({ success: false, message: 'Erro ao salvar horas de provas.' });
+    }
+});
+
+// --- ROTAS DE CONFIGURAÇÃO DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) ---
+app.get('/api/admin/config/premiacao-tropa', async (req, res) => {
+    try {
+        const config = await ConfigSorteio.collection.findOne({ chave: 'premiacao_tropa' });
+        res.json({
+            success: true,
+            primeiro: config && typeof config.primeiro === 'number' ? config.primeiro : 25000,
+            segundo: config && typeof config.segundo === 'number' ? config.segundo : 15000,
+            terceiro: config && typeof config.terceiro === 'number' ? config.terceiro : 10000
+        });
+    } catch (e) {
+        console.error("Erro ao carregar configuração de premiação da tropa:", e);
+        res.json({ success: true, primeiro: 25000, segundo: 15000, terceiro: 10000 });
+    }
+});
+
+app.post('/api/admin/config/premiacao-tropa', async (req, res) => {
+    try {
+        const { adminNickname, primeiro, segundo, terceiro } = req.body;
+
+        const val1 = Math.max(0, parseInt(primeiro, 10) || 0);
+        const val2 = Math.max(0, parseInt(segundo, 10) || 0);
+        const val3 = Math.max(0, parseInt(terceiro, 10) || 0);
+
+        if (adminNickname) {
+            const adminUser = await User.findOne({ nickname: new RegExp('^' + adminNickname + '$', 'i') }, 'role cargo').lean();
+            const cargoAdmin = adminUser ? (adminUser.cargo || '') : '';
+            const ehAdminValido = adminUser && (adminUser.role === 'admin' || cargoAdmin === 'General' || cargoAdmin === 'Coronel All');
+            if (!ehAdminValido) {
+                return res.status(403).json({ success: false, message: 'Acesso negado. Apenas o Comando Superior pode alterar as premiações.' });
+            }
+        }
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'premiacao_tropa' },
+            {
+                $set: {
+                    chave: 'premiacao_tropa',
+                    primeiro: val1,
+                    segundo: val2,
+                    terceiro: val3,
+                    atualizadoPor: adminNickname || 'Comando',
+                    data: new Date()
+                }
+            },
+            { upsert: true }
+        );
+
+        await registarLogAdmin(
+            adminNickname || 'Comando',
+            'Configurou Premiação da Tropa',
+            `Novas premiações: 1º R$ ${val1.toLocaleString('pt-BR')} | 2º R$ ${val2.toLocaleString('pt-BR')} | 3º R$ ${val3.toLocaleString('pt-BR')}`
+        );
+
+        io.emit('atualizar_premiacao_tropa', { primeiro: val1, segundo: val2, terceiro: val3 });
+        io.emit('atualizar_status_geral_tropa');
+
+        res.json({
+            success: true,
+            message: 'Premiações da tropa atualizadas com sucesso!',
+            premios: { primeiro: val1, segundo: val2, terceiro: val3 }
+        });
+    } catch (e) {
+        console.error("Erro ao salvar premiação da tropa:", e);
+        res.status(500).json({ success: false, message: 'Erro ao salvar premiações da tropa.' });
+    }
+});
+
+app.get('/api/admin/config/missao-valor', async (req, res) => {
+    try {
+        const config = await ConfigSorteio.collection.findOne({ chave: 'valor_missao_diaria' });
+        res.json({ success: true, valor: config ? config.valor : 50000 });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao buscar configuração.' });
+    }
+});
+
+app.post('/api/admin/config/missao-valor', async (req, res) => {
+    try {
+        const { adminNickname, novoValor } = req.body;
+        const valorNumerico = Number(novoValor);
+
+        if (isNaN(valorNumerico) || valorNumerico < 0) {
+            return res.status(400).json({ success: false, message: 'Valor inválido.' });
+        }
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'valor_missao_diaria' },
+            {
+                $set: {
+                    chave: 'valor_missao_diaria',
+                    valor: valorNumerico,
+                    atualizadoPor: adminNickname || 'Comando',
+                    data: new Date()
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_config_missoes', { valor: valorNumerico });
+        io.emit('atualizar_status_geral_tropa');
+
+        await registarLogAdmin(adminNickname || 'Comando', 'Atualizou Valor da Missão', `Novo valor configurado: R$ ${valorNumerico.toLocaleString('pt-BR')}`);
+        res.json({ success: true, message: 'Valor das missões diárias atualizado com sucesso!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao salvar configuração.' });
+    }
+});
+
+// --- ROTA DE BONIFICAÇÃO DE PLANTÃO NA CARTEIRA (INDIVIDUAL E COLETIVA) ---
+app.post('/api/admin/carteira/bonificar', async (req, res) => {
+    try {
+        const { adminNickname, modo, targetNickname, valor, tipo, observacao } = req.body;
+        const valorNumerico = Math.max(1, parseInt(valor, 10) || 0);
+
+        if (valorNumerico <= 0) {
+            return res.status(400).json({ success: false, message: 'Informe um valor válido maior que zero.' });
+        }
+
+        const categoriaTipo = tipo || 'Bônus de Plantão';
+        const autor = adminNickname || 'Comando';
+        const obsFinal = observacao ? String(observacao).trim() : '';
+        const cicloAtual = obterDataCicloBrasil();
+
+        if (modo === 'individual') {
+            if (!targetNickname) {
+                return res.status(400).json({ success: false, message: 'Selecione o operacional a bonificar.' });
+            }
+
+            const membro = await User.findOne(
+                { nickname: new RegExp('^' + escaparRegex(String(targetNickname).trim()) + '$', 'i') },
+                '_id nickname carteiraSaldo'
+            );
+
+            if (!membro) {
+                return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+            }
+
+            const registroExtrato = {
+                data: new Date(),
+                ciclo: cicloAtual,
+                motivo: `${categoriaTipo}: +R$ ${valorNumerico.toLocaleString('pt-BR')}${obsFinal ? ` • Observação: ${obsFinal}` : ''}`,
+                tipo: categoriaTipo,
+                valor: valorNumerico,
+                autor: autor,
+                comprovante: ''
+            };
+
+            await User.updateOne(
+                { _id: membro._id },
+                {
+                    $inc: { carteiraSaldo: valorNumerico },
+                    $push: {
+                        historicoMissoes: {
+                            $each: [registroExtrato],
+                            $slice: -40
+                        }
+                    }
+                }
+            );
+
+            const textoMsgBonus = `Você recebeu uma bonificação de <b>R$ ${valorNumerico.toLocaleString('pt-BR')}</b> na sua carteira digital!<br><br><b>Responsável:</b> ${autor}${obsFinal ? `<br><b>Observação:</b> ${obsFinal}` : ''}`;
+
+            await enviarNotificacaoMembro(membro._id, {
+                titulo: `💳 ${categoriaTipo}!`,
+                mensagem: textoMsgBonus,
+                tag: 'bonus_' + Date.now(),
+                url: '/dashboard.html'
+            });
+
+            await registarLogAdmin(
+                autor,
+                `Bonificação Individual (${categoriaTipo})`,
+                `Creditado R$ ${valorNumerico.toLocaleString('pt-BR')} para ${membro.nickname}. Obs: ${obsFinal || 'Sem observações'}`
+            );
+
+            io.emit('atualizar_carteira_membro', { nickname: membro.nickname });
+            io.emit('atualizar_status_geral_tropa');
+
+            return res.json({
+                success: true,
+                message: `Bonificação de R$ ${valorNumerico.toLocaleString('pt-BR')} creditada com sucesso para ${membro.nickname}!`,
+                membrosContemplados: 1,
+                totalDistribuido: valorNumerico
+            });
+        } else if (modo === 'coletivo') {
+            // Bonifica TODOS que estiverem com plantão aberto no momento (emPlantao: true ou estadoTurno: 'ativo')
+            const membrosEmPlantao = await User.find(
+                { $or: [{ emPlantao: true }, { estadoTurno: 'ativo' }] },
+                '_id nickname'
+            ).lean();
+
+            if (membrosEmPlantao.length === 0) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Nenhum operacional está em plantão ativo no momento para receber a bonificação coletiva.'
+                });
+            }
+
+            const ids = membrosEmPlantao.map(m => m._id);
+            const registroExtratoColetivo = {
+                data: new Date(),
+                ciclo: cicloAtual,
+                motivo: `${categoriaTipo} (Coletivo): +R$ ${valorNumerico.toLocaleString('pt-BR')}${obsFinal ? ` • Observação: ${obsFinal}` : ''}`,
+                tipo: categoriaTipo,
+                valor: valorNumerico,
+                autor: autor,
+                comprovante: ''
+            };
+
+            await User.updateMany(
+                { _id: { $in: ids } },
+                {
+                    $inc: { carteiraSaldo: valorNumerico },
+                    $push: {
+                        historicoMissoes: {
+                            $each: [registroExtratoColetivo],
+                            $slice: -40
+                        }
+                    }
+                }
+            );
+
+            // Notifica individualmente cada membro bonificado com formatação espaçada
+            for (const m of membrosEmPlantao) {
+                const msgColetiva = `O Comando creditou <b>R$ ${valorNumerico.toLocaleString('pt-BR')}</b> para todo o efetivo em plantão!<br><br><b>Responsável:</b> ${autor}${obsFinal ? `<br><b>Observação:</b> ${obsFinal}` : ''}`;
+                await enviarNotificacaoMembro(m._id, {
+                    titulo: `💳 ${categoriaTipo} (Coletivo)!`,
+                    mensagem: msgColetiva,
+                    tag: 'bonus_col_' + Date.now(),
+                    url: '/dashboard.html'
+                });
+            }
+
+            const totalDistribuido = valorNumerico * membrosEmPlantao.length;
+
+            await registarLogAdmin(
+                autor,
+                `Bonificação Coletiva (${categoriaTipo})`,
+                `Distribuído R$ ${valorNumerico.toLocaleString('pt-BR')} para ${membrosEmPlantao.length} membros em plantão (Total: R$ ${totalDistribuido.toLocaleString('pt-BR')}). Obs: ${obsFinal || 'Geral'}`
+            );
+
+            io.emit('atualizar_status_geral_tropa');
+
+            return res.json({
+                success: true,
+                message: `Bonificação coletiva enviada com sucesso! ${membrosEmPlantao.length} membro(s) em plantão receberam R$ ${valorNumerico.toLocaleString('pt-BR')} cada (Total: R$ ${totalDistribuido.toLocaleString('pt-BR')}).`,
+                membrosContemplados: membrosEmPlantao.length,
+                totalDistribuido
+            });
+        } else {
+            return res.status(400).json({ success: false, message: 'Modo de bonificação inválido. Escolha "individual" ou "coletivo".' });
+        }
+    } catch (e) {
+        console.error("Erro na bonificação de plantão:", e);
+        res.status(500).json({ success: false, message: 'Erro interno ao processar bonificação: ' + e.message });
+    }
+});
+
+// --- ROTA DE APLICAÇÃO DE ADVERTÊNCIA PELO ADM COM DESCONTO DE SALDO OPCIONAL ---
+app.post('/api/admin/membro/advertir', async (req, res) => {
+    try {
+        const { adminNickname, targetId, targetNickname, motivo, observacao, tipoDesconto, valorLivre } = req.body;
+        const autor = adminNickname || 'Comando';
+
+        let query = null;
+        if (targetId && String(targetId).match(/^[0-9a-fA-F]{24}$/)) {
+            query = { _id: targetId };
+        } else if (targetNickname) {
+            query = { nickname: new RegExp('^' + escaparRegex(String(targetNickname).trim()) + '$', 'i') };
+        }
+
+        if (!query) {
+            return res.status(400).json({ success: false, message: 'Operacional alvo não informado.' });
+        }
+
+        const membro = await User.findOne(query, '_id nickname cargo carteiraSaldo');
+        if (!membro) {
+            return res.status(404).json({ success: false, message: 'Operacional não encontrado.' });
+        }
+
+        const motivoFinal = motivo ? String(motivo).trim() : 'Infração Disciplinar';
+        const obsFinal = observacao ? String(observacao).trim() : '';
+
+        // Calcula o desconto de saldo solicitado
+        let valorDesconto = 0;
+        if (tipoDesconto === '1000') valorDesconto = 1000;
+        else if (tipoDesconto === '500') valorDesconto = 500;
+        else if (tipoDesconto === 'livre') valorDesconto = Math.max(0, parseInt(valorLivre, 10) || 0);
+
+        const saldoAtual = Number(membro.carteiraSaldo || 0);
+        let novoSaldo = saldoAtual;
+
+        const updateOps = {};
+        const cicloAtual = obterDataCicloBrasil();
+
+        if (valorDesconto > 0) {
+            novoSaldo = saldoAtual - valorDesconto;
+            updateOps.$inc = { carteiraSaldo: -valorDesconto };
+
+            const registroDesconto = {
+                data: new Date(),
+                ciclo: cicloAtual,
+                motivo: `⚠️ Multa por Advertência: -R$ ${valorDesconto.toLocaleString('pt-BR')} (${motivoFinal})${obsFinal ? ` • Observação: ${obsFinal}` : ''}`,
+                tipo: 'Multa Disciplinar',
+                valor: -valorDesconto,
+                autor: autor,
+                comprovante: ''
+            };
+
+            updateOps.$push = {
+                historicoMissoes: {
+                    $each: [registroDesconto],
+                    $slice: -40
+                }
+            };
+        }
+
+        if (Object.keys(updateOps).length > 0) {
+            await User.updateOne({ _id: membro._id }, updateOps);
+        }
+
+        const valorDescontoFormatado = valorDesconto > 0 ? ` Desconto no saldo: <b>-R$ ${valorDesconto.toLocaleString('pt-BR')}</b>.` : '';
+        const msgNotifAdv = `Você recebeu uma <b>Advertência Disciplinar</b> da administração.<br><br><b>Motivo:</b> ${motivoFinal}${obsFinal ? `<br><b>Observação:</b> ${obsFinal}` : ''}<br><b>Responsável:</b> ${autor}.${valorDescontoFormatado}`;
+
+        await enviarNotificacaoMembro(membro._id, {
+            titulo: '⚠️ Advertência Disciplinar Recebida!',
+            mensagem: msgNotifAdv,
+            tag: 'advertencia_' + Date.now(),
+            url: '/dashboard.html'
+        });
+
+        await registarLogAdmin(
+            autor,
+            'Advertência Disciplinar Aplicada',
+            `Advertência aplicada ao operacional ${membro.nickname}. Motivo: "${motivoFinal}". Desconto: R$ ${valorDesconto.toLocaleString('pt-BR')}. Obs: "${obsFinal || 'Sem observações'}"`
+        );
+
+        io.emit('atualizar_carteira_membro', { nickname: membro.nickname });
+        io.emit('atualizar_status_geral_tropa');
+
+        res.json({
+            success: true,
+            message: `Advertência aplicada com sucesso a ${membro.nickname}!${valorDesconto > 0 ? ` Desconto de R$ ${valorDesconto.toLocaleString('pt-BR')} debitado do saldo.` : ''}`,
+            novoSaldo
+        });
+    } catch (e) {
+        console.error("Erro ao aplicar advertência:", e);
+        res.status(500).json({ success: false, message: 'Erro interno ao aplicar advertência: ' + e.message });
+    }
+});
+
+app.get('/api/membro/carteira/:nickname', async (req, res) => {
+    try {
+        const { nickname } = req.params;
+        const membro = await User.findOne(
+            { nickname: new RegExp(`^${nickname}$`, 'i') },
+            'carteiraSaldo ultimoCicloMissoes missoesConcluidasCiclo historicoMissoes'
+        );
+
+        if (!membro) {
+            return res.json({ success: false, message: 'Membro não encontrado.' });
+        }
+
+        const cicloAtual = obterDataCicloBrasil();
+
+        if (membro.ultimoCicloMissoes !== cicloAtual) {
+            membro.missoesConcluidasCiclo = [];
+            membro.ultimoCicloMissoes = cicloAtual;
+            await membro.save();
+        }
+
+        const extrato = Array.isArray(membro.historicoMissoes) ? membro.historicoMissoes.slice(-15) : [];
+
+        res.json({
+            success: true,
+            saldo: membro.carteiraSaldo !== undefined ? membro.carteiraSaldo : 0,
+            missoes: membro.missoesConcluidasCiclo || [],
+            extrato: extrato
+        });
+    } catch (error) {
+        console.error("Erro ao carregar carteira:", error);
+        res.status(500).json({ success: false, message: 'Erro ao carregar carteira.' });
+    }
+});
+
+app.post('/api/membro/carteira/atualizar', async (req, res) => {
+    try {
+        const { nickname, saldoTotal, motivo, ciclo, comprovantePrint } = req.body;
+        if (!nickname) return res.status(400).json({ success: false, message: 'Nickname obrigatório.' });
+
+        const membro = await User.findOne(
+            { nickname: new RegExp('^' + nickname.trim() + '$', 'i') },
+            'carteiraSaldo ultimoCicloMissoes missoesConcluidasCiclo historicoMissoes'
+        );
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        const saldoFinal = saldoTotal !== undefined ? Number(saldoTotal) : (membro.carteiraSaldo || 0);
+        const cicloAtualBrasil = obterDataCicloBrasil();
+
+        membro.carteiraSaldo = saldoFinal;
+        membro.ultimoCicloMissoes = cicloAtualBrasil;
+
+        if (!membro.missoesConcluidasCiclo) {
+            membro.missoesConcluidasCiclo = [];
+        }
+
+        membro.missoesConcluidasCiclo.push({
+            ciclo: ciclo || cicloAtualBrasil,
+            concluida: true
+        });
+
+        if (comprovantePrint) {
+            membro.historicoMissoes = membro.historicoMissoes || [];
+            membro.historicoMissoes.push({
+                data: new Date(),
+                ciclo: ciclo || cicloAtualBrasil,
+                motivo: motivo || 'Missão Diária',
+                comprovante: comprovantePrint
+            });
+            // Mantém no máximo as últimas 30 missões no documento para controlar tamanho
+            if (membro.historicoMissoes.length > 30) {
+                membro.historicoMissoes = membro.historicoMissoes.slice(-30);
+            }
+        }
+
+        await membro.save();
+
+        await registarLogAdmin(
+            nickname,
+            'Missão Diária Concluída',
+            `Completou missão no ciclo ${ciclo || cicloAtualBrasil}. Novo Saldo na Carteira: R$ ${saldoFinal.toLocaleString('pt-BR')}`
+        );
+
+        res.json({ success: true, message: 'Carteira atualizada com sucesso!', saldo: saldoFinal });
+    } catch (e) {
+        console.error("Erro ao atualizar carteira/missão:", e);
+        res.status(500).json({ success: false, message: 'Erro ao atualizar carteira.' });
+    }
+});
+
+app.get('/api/admin/membro/missoes/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        let query = { _id: id };
+        if (!id.match(/^[0-9a-fA-F]{24}$/)) {
+            query = { nickname: new RegExp('^' + decodeURIComponent(id) + '$', 'i') };
+        }
+
+        const membro = await User.findOne(query, 'nickname cargo historicoMissoes missoesDiarias carteiraSaldo').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        let listaMissoes = membro.historicoMissoes || [];
+        if (listaMissoes.length === 0 && membro.missoesDiarias) {
+            membro.missoesDiarias.forEach(m => {
+                if (m.fotoComprovante || m.comprovante) {
+                    listaMissoes.push({
+                        data: m.data || new Date(),
+                        ciclo: 'Atual',
+                        motivo: m.titulo || 'Missão Concluída',
+                        comprovante: m.fotoComprovante || m.comprovante
+                    });
+                }
+            });
+        }
+
+        res.json({
+            success: true,
+            nickname: membro.nickname,
+            cargo: membro.cargo,
+            saldo: membro.carteiraSaldo !== undefined ? membro.carteiraSaldo : 0,
+            historicoMissoes: listaMissoes
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao carregar histórico de missões.' });
+    }
+});
+
+app.get('/api/admin/membro/historico-completo/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const paramLimpo = decodeURIComponent(id || '').trim();
+
+        let query = null;
+        if (paramLimpo.match(/^[0-9a-fA-F]{24}$/)) {
+            query = { _id: paramLimpo };
+        } else if (paramLimpo) {
+            query = { nickname: new RegExp('^' + escaparRegex(paramLimpo) + '$', 'i') };
+        }
+
+        if (!query) {
+            return res.status(400).json({ success: false, message: 'Identificador de membro inválido.' });
+        }
+
+        const membro = await User.findOne(query, 'nickname cargo status historicoTurnos carteiraSaldo').lean();
+        if (!membro) {
+            return res.status(404).json({ success: false, message: 'Membro não encontrado na base de dados.' });
+        }
+
+        const resumoRank = await obterPosicaoEResumoRanking(membro.nickname);
+
+        let dataCorteSemanaAdm = null;
+        try {
+            const configRanking = await ConfigSorteio.collection.findOne({ chave: 'config_ranking_semanal' });
+            if (configRanking && configRanking.dataUltimoReset) {
+                const ts = new Date(configRanking.dataUltimoReset).getTime();
+                if (!isNaN(ts)) dataCorteSemanaAdm = ts;
+            }
+        } catch (eConf) {}
+
+        let somaSegsSemanaAdm = 0;
+        const turnosSanitizados = (membro.historicoTurnos || []).map((t, idx) => {
+            const fimTurno = t.fimEm ? new Date(t.fimEm) : (t.data ? new Date(t.data) : new Date());
+            const duracaoSegundos = (typeof t.segundosTotais === 'number' && !isNaN(t.segundosTotais) && t.segundosTotais > 0)
+                ? t.segundosTotais
+                : converterDuracaoParaSegundos(t.duracao);
+
+            const tsTurno = (t.data ? new Date(t.data).getTime() : fimTurno.getTime());
+            const pertenceSemana = !dataCorteSemanaAdm || (tsTurno > dataCorteSemanaAdm);
+            const motivoStr = String(t.motivoEncerramento || '');
+            const fotoStr = String(t.fotoComprovante || '');
+            const ehManual = !!t.manual ||
+                motivoStr.toLowerCase().includes('injeção') || motivoStr.toLowerCase().includes('injecao') || motivoStr.toLowerCase().includes('mestre') ||
+                fotoStr.toLowerCase().includes('injeção') || fotoStr.toLowerCase().includes('injecao') || fotoStr.toLowerCase().includes('mestre');
+
+            const ehValidoRanking = ehManual || turnoEstaNoHorarioPermitido(t);
+
+            const anteriorSemanaSegs = somaSegsSemanaAdm;
+            if (pertenceSemana && ehValidoRanking && duracaoSegundos > 0) {
+                somaSegsSemanaAdm += duracaoSegundos;
+            }
+            const resultanteSemanaSegs = somaSegsSemanaAdm;
+
+            let inicioTurno = null;
+            if (t.inicioEm && !isNaN(new Date(t.inicioEm).getTime())) {
+                inicioTurno = new Date(t.inicioEm);
+            } else if (duracaoSegundos > 0 && !isNaN(fimTurno.getTime())) {
+                inicioTurno = new Date(fimTurno.getTime() - (duracaoSegundos * 1000));
+            } else {
+                inicioTurno = fimTurno;
+            }
+
+            const intervaloMs = Math.max(0, fimTurno.getTime() - inicioTurno.getTime());
+            const intervaloSegs = Math.floor(intervaloMs / 1000);
+            const pausaSegs = Math.max(0, intervaloSegs - duracaoSegundos);
+
+            return {
+                _id: t._id ? String(t._id) : `t_${idx}_${Date.now()}`,
+                data: t.data || fimTurno,
+                inicioEm: inicioTurno,
+                fimEm: fimTurno,
+                duracao: t.duracao || converterSegundosParaDuracao(duracaoSegundos),
+                segundosTotais: duracaoSegundos,
+                horasSemanaAnterioresFormatado: converterSegundosParaDuracao(anteriorSemanaSegs),
+                horasSemanaResultanteFormatado: converterSegundosParaDuracao(resultanteSemanaSegs),
+                totalAcumuladoFormatado: converterSegundosParaDuracao(resultanteSemanaSegs),
+                posicaoRanking: t.posicaoRanking || resumoRank.posicao,
+                ajustePausaFormatado: t.ajustePausaFormatado || (pausaSegs > 30 ? converterSegundosParaDuracao(pausaSegs) : '00:00:00'),
+                motivoEncerramento: t.motivoEncerramento || (ehManual ? 'Injeção Manual' : 'Concluído'),
+                fotoComprovante: t.fotoComprovante || '',
+                comprovantesVerificacao: Array.isArray(t.comprovantesVerificacao) ? t.comprovantesVerificacao : [],
+                manual: ehManual
+            };
+        });
+
+        res.json({
+            success: true,
+            nickname: membro.nickname || 'Operacional',
+            cargo: membro.cargo || 'Privado',
+            status: membro.status || 'Ativo',
+            posicaoRanking: resumoRank.posicao,
+            totalHorasRanking: resumoRank.totalFormatado,
+            historicoTurnos: turnosSanitizados
+        });
+    } catch (e) {
+        console.error(`[ERRO HISTÓRICO ADM] Falha ao carregar histórico do membro ID/Nick "${req.params.id}":`, e);
+        res.status(500).json({
+            success: false,
+            message: 'Erro interno ao processar histórico completo: ' + (e.message || 'Falha no banco.')
+        });
+    }
+});
+
+app.get(['/api/membro/em-plantao', '/api/membro/em-plantao/:nickname'], async (req, res) => {
+    try {
+        let nickname = req.params.nickname || req.query.nickname;
+        if (!nickname) {
+            const membrosAtivos = await User.find(
+                { $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
+                'nickname cargo emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva'
+            ).lean();
+            return res.json({
+                success: true,
+                emPlantao: membrosAtivos,
+                emPlantaoLista: membrosAtivos
+            });
+        }
+
+        const membro = await User.findOne(
+            { nickname: new RegExp('^' + nickname + '$', 'i') },
+            'emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva'
+        ).lean();
+        if (!membro) {
+            return res.json({ success: true, emPlantao: false, estadoTurno: 'parado', inicioPlantao: null, segundosAcumulados: 0 });
+        }
+
+        res.json({
+            success: true,
+            emPlantao: !!membro.emPlantao,
+            estadoTurno: membro.estadoTurno || 'parado',
+            inicioPlantao: membro.inicioPlantao || null,
+            segundosAcumulados: membro.segundosAcumulados || 0,
+            fotoComprovanteAtiva: membro.fotoComprovanteAtiva || ''
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao verificar status de plantão.' });
+    }
+});
+
+app.get('/api/admin/logs', async (req, res) => {
+    try {
+        const logs = await LogAdmin.find().sort({ data: -1 }).limit(100).lean();
+        res.json({ success: true, logs });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao carregar logs.' });
+    }
+});
+
+app.get('/api/admin/membro/historico/:nickname', async (req, res) => {
+    try {
+        const nickname = req.params.nickname;
+        let query = { nickname: new RegExp('^' + decodeURIComponent(nickname) + '$', 'i') };
+        if (nickname.match(/^[0-9a-fA-F]{24}$/)) {
+            query = { $or: [{ nickname: new RegExp('^' + nickname + '$', 'i') }, { _id: nickname }] };
+        }
+
+        let membro = await User.findOne(query, 'nickname cargo status historicoTurnos historicoPromocoes historicoSorteios caixaEntrada').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        const ultimoTurno = membro.historicoTurnos && membro.historicoTurnos.length > 0 ? membro.historicoTurnos[membro.historicoTurnos.length - 1] : null;
+
+        res.json({
+            success: true,
+            membro: {
+                nickname: membro.nickname,
+                cargo: membro.cargo || 'Privado',
+                status: membro.status || 'Ativo',
+                ultimoPlantao: ultimoTurno ? `${ultimoTurno.duracao} (${new Date(ultimoTurno.data).toLocaleDateString()})` : 'Nenhum plantão'
+            },
+            historicoTurnos: membro.historicoTurnos || [],
+            historicoPromocoes: membro.historicoPromocoes || [],
+            historicoSorteios: membro.historicoSorteios || [],
+            caixaEntrada: membro.caixaEntrada || []
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro no servidor.' });
+    }
+});
+
+app.get('/api/admin/membros', async (req, res) => {
+  try {
+    // Projeta turnos com slice reduzido e campos leves para evitar alocação de objetos pesados
+    const membros = await User.find(
+      {},
+      {
+        nickname: 1,
+        cargo: 1,
+        status: 1,
+        emPlantao: 1,
+        'historicoTurnos.duracao': 1,
+        'historicoTurnos.data': 1
+      }
+    ).lean();
+
+    const membrosFormatados = membros.map(m => {
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-25);
+      const totalSegundosAcumulados = turnos.reduce((acc, t) => acc + converterDuracaoParaSegundos(t.duracao), 0);
+      const totalHorasFormatado = converterSegundosParaDuracao(totalSegundosAcumulados);
+
+      const ultimoTurno = turnos.length > 0 ? turnos[turnos.length - 1] : null;
+      return {
+        _id: m._id,
+        nickname: m.nickname,
+        cargo: m.cargo || 'Privado',
+        status: m.status || 'ativo',
+        emPlantao: !!m.emPlantao,
+        ultimoPlantao: totalSegundosAcumulados > 0
+          ? `Total: ${totalHorasFormatado} (${turnos.length} turnos)`
+          : (ultimoTurno && ultimoTurno.data ? `${ultimoTurno.duracao || '00:00:00'} (${new Date(ultimoTurno.data).toLocaleDateString()})` : 'Nenhum plantão registado')
+      };
+    });
+    res.json({ success: true, membros: membrosFormatados });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Erro ao carregar efetivo.' });
+  }
+});
+
+app.get('/api/admin/estatisticas', async (req, res) => {
+    try {
+        const [totalRegistados, ativos, pendentes, emPlantao] = await Promise.all([
+            User.countDocuments(),
+            User.countDocuments({ status: 'ativo' }),
+            User.countDocuments({ status: 'pendente' }),
+            User.countDocuments({ emPlantao: true })
+        ]);
+
+        res.json({
+            success: true,
+            estatisticas: { totalRegistados, ativos, pendentes, emPlantao }
+        });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao carregar estatísticas.' });
+    }
+});
+
+app.put('/api/admin/membro/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { status, cargo, autor } = req.body;
+        const membroAntigo = await User.findById(id, 'nickname cargo status').lean();
+        if (!membroAntigo) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        if (cargo && (cargo === 'Coronel' || cargo === 'Coronel All')) {
+            const autorLimpo = (autor || '').toLowerCase().trim();
+            if (autorLimpo !== 'mestre') {
+                return res.status(403).json({ success: false, message: 'Acesso negado. Apenas a conta Mestre pode promover para Coronel ou Coronel All.' });
+            }
+        }
+
+        const updateData = {};
+        if (status) updateData.status = status;
+        if (cargo) updateData.cargo = cargo;
+
+        const membro = await User.findByIdAndUpdate(id, { $set: updateData }, { returnDocument: 'after', select: 'nickname cargo status role' }).lean();
+        const nomeAutor = autor || 'Comando';
+
+        if (cargo && cargo !== membroAntigo.cargo) {
+            const acaoStr = cargoAniPrecedencia(cargo, membroAntigo.cargo) ? 'Promoção de Cargo' : 'Alteração / Rebaixamento de Cargo';
+            await User.updateOne({ _id: id }, { $push: { historicoPromocoes: { novoCargo: cargo, cargoAnterior: membroAntigo.cargo, data: new Date() } } });
+            await registarLogAdmin(nomeAutor, acaoStr, `Membro ${membro.nickname} alterado de ${membroAntigo.cargo} para ${cargo} por ${nomeAutor}`);
+
+            // Notificação individual exclusiva para o membro promovido/alterado
+            await enviarNotificacaoMembro(membro._id, {
+                titulo: `⭐ ${acaoStr}!`,
+                mensagem: `O teu cargo foi atualizado de <b>${membroAntigo.cargo}</b> para <b>${cargo}</b> por ${nomeAutor}.`,
+                tag: 'promocao_' + Date.now(),
+                url: '/dashboard.html'
+            });
+        }
+
+        if (status && status !== membroAntigo.status) {
+            await registarLogAdmin(nomeAutor, 'Alteração de Status', `Membro ${membro.nickname} alterou status para ${status} por ${nomeAutor}`);
+        }
+
+        if (cargo) {
+            io.emit('atualizar_cargo_usuario', { nickname: membro.nickname.toLowerCase(), novoCargo: cargo });
+        }
+
+        const payloadAtualizacaoMembro = {
+            userId: membro._id,
+            _id: membro._id,
+            nickname: membro.nickname,
+            cargo: membro.cargo,
+            status: membro.status,
+            role: membro.role || 'user'
+        };
+
+        io.emit('usuario:atualizado', payloadAtualizacaoMembro);
+        io.emit('operacional:atualizado', payloadAtualizacaoMembro);
+        io.emit('membro:promovido', payloadAtualizacaoMembro);
+        io.emit('atualizar_status_geral_tropa');
+        res.json({ success: true, message: 'Membro atualizado com sucesso!', membro });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao atualizar membro.' });
+    }
+});
+
+app.put('/api/admin/membro/:id/senha', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { novaSenha, autor, autorRole, autorCargo } = req.body || {};
+
+        const senhaLimpa = typeof novaSenha === 'string' ? novaSenha.trim() : '';
+        if (!senhaLimpa || senhaLimpa.length < 4) {
+            return res.status(400).json({ success: false, message: 'A nova senha deve ter pelo menos 4 caracteres.' });
+        }
+
+        const autorLimpo = (autor || '').toString().trim();
+        const autorLower = autorLimpo.toLowerCase();
+        const roleLower = (autorRole || '').toString().toLowerCase().trim();
+        const cargoLower = (autorCargo || '').toString().toLowerCase().trim();
+
+        let autorizado = roleLower === 'admin' || autorLower === 'mestre' || cargoLower === 'general';
+
+        if (!autorizado && autorLimpo) {
+            const actorDoc = await User.findOne(
+                { nickname: new RegExp('^' + autorLimpo.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$', 'i') },
+                'role cargo nickname'
+            ).lean();
+            if (actorDoc) {
+                const docRole = (actorDoc.role || '').toLowerCase().trim();
+                const docCargo = (actorDoc.cargo || '').toLowerCase().trim();
+                const docNick = (actorDoc.nickname || '').toLowerCase().trim();
+                if (docRole === 'admin' || docCargo === 'general' || docNick === 'mestre') {
+                    autorizado = true;
+                }
+            }
+        }
+
+        if (!autorizado) {
+            return res.status(403).json({ success: false, message: 'Acesso negado. Apenas ADM, Mestre ou General podem alterar senhas de membros.' });
+        }
+
+        const membro = await User.findById(id, '_id nickname password');
+        if (!membro) {
+            return res.status(404).json({ success: false, message: 'Membro n?o encontrado.' });
+        }
+
+        membro.password = senhaLimpa;
+        await membro.save();
+
+        const nomeAutor = autorLimpo || 'Comando';
+        if (typeof registarLogAdmin === 'function') {
+            await registarLogAdmin(nomeAutor, 'Redefini??o de Senha', `Senha do membro ${membro.nickname} redefinida por ${nomeAutor}`);
+        }
+
+        return res.json({
+            success: true,
+            message: `Senha de ${membro.nickname} alterada com sucesso!`
+        });
+    } catch (error) {
+        console.error('Erro ao redefinir senha de membro:', error);
+        return res.status(500).json({ success: false, message: 'Erro interno ao redefinir senha do membro.' });
+    }
+});
+
+function cargoAniPrecedencia(novo, antigo) {
+    const hierarquia = ['Privado', 'Soldado', 'Sargento', 'Tenente', 'Major', 'Coronel', 'Coronel All', 'General'];
+    return hierarquia.indexOf(novo) > hierarquia.indexOf(antigo);
+}
+
+app.put('/api/admin/membro/forcar-fim-turno/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { autor } = req.body;
+        const membro = await User.findById(id, 'nickname').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        await User.updateOne(
+            { _id: id },
+            {
+                $set: {
+                    emPlantao: false,
+                    estadoTurno: 'parado',
+                    inicioPlantao: null,
+                    segundosAcumulados: 0,
+                    fotoComprovanteAtiva: ''
+                }
+            }
+        );
+
+        io.emit('operacional:turno_atualizado', {
+            nickname: membro.nickname.toLowerCase(),
+            estadoTurno: 'parado',
+            emPlantao: false
+        });
+        io.emit('atualizar_estado_turno_usuario', { nickname: membro.nickname.toLowerCase() });
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(autor || 'Comando', 'Fim de Turno Forçado', `Turno de ${membro.nickname} encerrado à força por ${autor || 'Comando'}.`);
+
+        res.json({ success: true, message: `Turno de ${membro.nickname} encerrado à força com sucesso!` });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao forçar fim de turno.' });
+    }
+});
+
+app.put('/api/admin/membro/resetar-turnos/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { autor } = req.body;
+        const membro = await User.findByIdAndUpdate(id, { $set: { historicoTurnos: [] } }, { returnDocument: 'after', select: 'nickname' }).lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        io.emit('operacional:turno_atualizado', { nickname: membro.nickname.toLowerCase() });
+        io.emit('recarregar_perfil_membro', { id: membro._id, nickname: membro.nickname });
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(autor || 'Comando', 'Reset de Turnos', `Histórico de turnos de ${membro.nickname} foi limpo por ${autor || 'Comando'}.`);
+        res.json({ success: true, message: 'Turnos resetados com sucesso!' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar turnos.' });
+    }
+});
+
+app.delete('/api/admin/membro/:id/turno/:turnoId', async (req, res) => {
+    try {
+        const { id, turnoId } = req.params;
+        const { autor } = req.query;
+        const membro = await User.findByIdAndUpdate(
+            id,
+            { $pull: { historicoTurnos: { _id: turnoId } } },
+            { returnDocument: 'after', select: 'nickname' }
+        ).lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        io.emit('operacional:turno_atualizado', { nickname: membro.nickname.toLowerCase() });
+        io.emit('recarregar_perfil_membro', { id: membro._id, nickname: membro.nickname });
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(autor || 'Comando', 'Exclusão de Turno Específico', `Um turno foi removido do histórico de ${membro.nickname} por ${autor || 'Comando'}.`);
+        res.json({ success: true, message: 'Turno removido com sucesso!' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao remover turno.' });
+    }
+});
+
+app.delete('/api/admin/membro/:id', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { autor } = req.body;
+        const membro = await User.findByIdAndDelete(id, { select: 'nickname' }).lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(autor || 'Comando', 'Demissão / Exclusão', `Membro ${membro.nickname} foi demitido/removido por ${autor || 'Comando'}.`);
+        res.json({ success: true, message: 'Membro demitido/removido com sucesso!' });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro ao remover membro.' });
+    }
+});
+
+app.get('/api/admin/ranking/turnos', async (req, res) => {
+    try {
+        let dataCorte = null;
+        try {
+            const configRanking = await ConfigSorteio.collection.findOne({ chave: 'config_ranking_semanal' });
+            if (configRanking && configRanking.dataUltimoReset) {
+                const ts = new Date(configRanking.dataUltimoReset).getTime();
+                if (!isNaN(ts)) dataCorte = ts;
+            }
+        } catch (eConfig) {
+            console.warn("Aviso ao buscar data de reset do ranking:", eConfig.message);
+        }
+
+        // Projeção dos membros com histórico de turnos ou em plantão ativo no momento
+        const membros = await User.find(
+            { $or: [{ 'historicoTurnos.0': { $exists: true } }, { emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
+            {
+                nickname: 1,
+                cargo: 1,
+                emPlantao: 1,
+                estadoTurno: 1,
+                inicioPlantao: 1,
+                segundosAcumulados: 1,
+                'historicoTurnos._id': 1,
+                'historicoTurnos.duracao': 1,
+                'historicoTurnos.data': 1,
+                'historicoTurnos.inicioEm': 1,
+                'historicoTurnos.fimEm': 1,
+                'historicoTurnos.manual': 1,
+                'historicoTurnos.motivoEncerramento': 1,
+                'historicoTurnos.segundosTotais': 1
+            }
+        ).lean();
+
+        const ranking = [];
+        for (let i = 0; i < membros.length; i++) {
+            const m = membros[i];
+            if (!m || !m.nickname) continue;
+
+            let totalSegundos = 0;
+            const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+            const turnos = turnosRaw.slice(-40);
+            const turnosProcessadosIds = new Set();
+
+            for (let j = 0; j < turnos.length; j++) {
+                const t = turnos[j];
+                if (!t || typeof t !== 'object') continue;
+
+                const idTurno = t._id ? String(t._id) : `${t.data || ''}_${t.duracao || ''}_${j}`;
+                if (turnosProcessadosIds.has(idTurno)) {
+                    continue;
+                }
+                turnosProcessadosIds.add(idTurno);
+
+                let dataTurnoMs = 0;
+                if (t.data) {
+                    const parsedData = new Date(t.data).getTime();
+                    if (!isNaN(parsedData)) dataTurnoMs = parsedData;
+                }
+                if (!dataTurnoMs && t.fimEm) {
+                    const parsedFim = new Date(t.fimEm).getTime();
+                    if (!isNaN(parsedFim)) dataTurnoMs = parsedFim;
+                }
+                if (!dataTurnoMs && t.inicioEm) {
+                    const parsedInicio = new Date(t.inicioEm).getTime();
+                    if (!isNaN(parsedInicio)) dataTurnoMs = parsedInicio;
+                }
+
+                if (dataCorte && dataTurnoMs > 0 && dataTurnoMs <= dataCorte) {
+                    continue;
+                }
+
+                const motivoStr = String(t.motivoEncerramento || '').toLowerCase();
+                const ehManualInjetado = t.manual === true ||
+                    motivoStr.includes('injeção') || motivoStr.includes('injecao') || motivoStr.includes('mestre');
+
+                // Injeções manuais ou ajustes do Mestre (General) entram sempre no ranking semanal, independentemente da janela 17h-02h
+                if (ehManualInjetado || turnoEstaNoHorarioPermitido(t)) {
+                    // O tempo de pausa NÃO entra no ranking: segundosTotais representa exclusivamente o tempo efetivo ativo descontadas as pausas
+                    let segTurno = 0;
+                    if (typeof t.segundosTotais === 'number' && !isNaN(t.segundosTotais) && t.segundosTotais > 0) {
+                        segTurno = Math.floor(t.segundosTotais);
+                    } else if (t.duracao) {
+                        segTurno = converterDuracaoParaSegundos(t.duracao);
+                    }
+
+                    if (segTurno > 0) {
+                        totalSegundos += segTurno;
+                    }
+                }
+            }
+
+            // Incorpora o turno ativo atual caso esteja em plantão dentro da janela regulamentar de Brasília
+            if (m.estadoTurno === 'ativo' && m.inicioPlantao) {
+                const agoraMs = Date.now();
+                if (horaBrasiliaEstaNaJanelaTurno(new Date())) {
+                    let segundosTurnoAtivo = Number(m.segundosAcumulados || 0);
+                    const decorridoAtivo = calcularSegundosValidosNoHorario(m.inicioPlantao, agoraMs);
+                    if (decorridoAtivo > 0) segundosTurnoAtivo += decorridoAtivo;
+                    totalSegundos += segundosTurnoAtivo;
+                }
+            } else if (m.estadoTurno === 'pausado' && m.segundosAcumulados > 0) {
+                if (horaBrasiliaEstaNaJanelaTurno(new Date())) {
+                    totalSegundos += Number(m.segundosAcumulados || 0);
+                }
+            }
+
+            if (totalSegundos > 0) {
+                ranking.push({
+                    nickname: String(m.nickname),
+                    cargo: String(m.cargo || 'Privado'),
+                    totalSegundos: totalSegundos,
+                    totalFormatado: converterSegundosParaDuracao(totalSegundos)
+                });
+            }
+        }
+
+        // Ordena por maior tempo válido acumulado e limita aos líderes da tropa
+        ranking.sort((a, b) => b.totalSegundos - a.totalSegundos);
+        res.json({ success: true, ranking: ranking.slice(0, 10) });
+    } catch (error) {
+        console.error("[RANKING_500_DEBUG] Erro ao processar GET /api/admin/ranking/turnos:", error && error.message, error && error.stack);
+        res.status(500).json({ success: false, message: 'Erro ao carregar ranking de turnos: ' + (error && error.message ? error.message : error) });
+    }
+});
+
+app.put('/api/admin/ranking/resetar', async (req, res) => {
+    try {
+        const { adminNickname } = req.body;
+        const dataAtualReset = new Date();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'config_ranking_semanal' },
+            { $set: { chave: 'config_ranking_semanal', dataUltimoReset: dataAtualReset } },
+            { upsert: true }
+        );
+
+        // Antes de resetar, identifica o Top 1, Top 2 e Top 3 e registra seus títulos no perfil
+        try {
+            const membrosTurnos = await User.find(
+                { 'historicoTurnos.0': { $exists: true } },
+                { nickname: 1, cargo: 1, 'historicoTurnos.duracao': 1, 'historicoTurnos.data': 1, 'historicoTurnos.manual': 1, 'historicoTurnos.segundosTotais': 1 }
+            ).lean();
+
+            const apuracao = [];
+            for (const m of membrosTurnos) {
+                let segs = 0;
+                const turnos = Array.isArray(m.historicoTurnos) ? m.historicoTurnos.slice(-40) : [];
+                for (const t of turnos) {
+                    if (t.manual || turnoEstaNoHorarioPermitido(t)) {
+                        segs += (t.segundosTotais || converterDuracaoParaSegundos(t.duracao));
+                    }
+                }
+                if (segs > 0) apuracao.push({ id: m._id, nickname: m.nickname, cargo: m.cargo, segundos: segs });
+            }
+
+            apuracao.sort((a, b) => b.segundos - a.segundos);
+
+            const top1 = apuracao[0];
+            const top2 = apuracao[1];
+            const top3 = apuracao[2];
+
+            const dataCorteFormat = dataAtualReset.toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' });
+
+            if (top1) {
+                await User.updateOne(
+                    { _id: top1.id },
+                    {
+                        $inc: { 'titulosRanking.top1': 1 },
+                        $push: { 'titulosRanking.conquistas': { titulo: '🥇 Campeão Semanal (Top 1)', data: dataAtualReset, ciclo: dataCorteFormat } }
+                    }
+                );
+            }
+            if (top2) {
+                await User.updateOne(
+                    { _id: top2.id },
+                    {
+                        $inc: { 'titulosRanking.top2': 1 },
+                        $push: { 'titulosRanking.conquistas': { titulo: '🥈 Vice-Campeão (Top 2)', data: dataAtualReset, ciclo: dataCorteFormat } }
+                    }
+                );
+            }
+            if (top3) {
+                await User.updateOne(
+                    { _id: top3.id },
+                    {
+                        $inc: { 'titulosRanking.top3': 1 },
+                        $push: { 'titulosRanking.conquistas': { titulo: '🥉 Bronze da Tropa (Top 3)', data: dataAtualReset, ciclo: dataCorteFormat } }
+                    }
+                );
+            }
+        } catch (errApuracao) {
+            console.warn("Aviso ao apurar títulos do ranking:", errApuracao.message);
+        }
+
+        const notif = {
+            titulo: '🔄 Ranking Semanal Resetado',
+            mensagem: 'O comando consolidou os títulos do pódio (Top 1, 2 e 3) e iniciou um novo ciclo semanal no ranking. O seu histórico pessoal de horas continua guardado no perfil!',
+            data: dataAtualReset
+        };
+
+        await User.updateMany({}, { $push: { caixaEntrada: notif } });
+        io.emit('recarregar_perfil_membro', {});
+        io.emit('ranking:atualizado');
+        io.emit('atualizar_status_geral_tropa');
+
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset de Ranking', `Novo ciclo semanal iniciado por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Ranking semanal resetado com sucesso! O histórico dos membros foi preservado.' });
+    } catch (e) {
+        console.error("[RANKING_500_DEBUG] Erro ao processar PUT /api/admin/ranking/resetar:", e && e.message, e && e.stack);
+        res.status(500).json({ success: false, message: 'Erro ao resetar ranking.' });
+    }
+});
+
+app.post('/api/admin/notificar/ranking', async (req, res) => {
+    try {
+        const notif = {
+            titulo: '📊 Posição do Ranking',
+            mensagem: 'O comando atualizou as notificações relativas ao ranking semanal de horas.',
+            data: new Date()
+        };
+        await User.updateMany({}, { $push: { caixaEntrada: notif } });
+        res.json({ success: true, message: 'Notificações enviadas!' });
+    } catch (e) {
+        console.error("[RANKING_500_DEBUG] Erro ao processar POST /api/admin/notificar/ranking:", e && e.message, e && e.stack);
+        res.status(500).json({ success: false, message: 'Erro ao enviar notificações.' });
+    }
+});
+
+app.post('/api/admin/mestre/adicionar-tempo', async (req, res) => {
+    try {
+        const { adminNickname, targetNickname, horas, minutos, segundos, motivo } = req.body;
+
+        if (!adminNickname || adminNickname.toLowerCase().trim() !== 'mestre') {
+            return res.status(403).json({ success: false, message: 'Acesso negado. Apenas a conta Mestre pode injetar tempo.' });
+        }
+        if (!targetNickname) {
+            return res.status(400).json({ success: false, message: 'Nickname do membro alvo é obrigatório.' });
+        }
+
+        const h = parseInt(horas, 10) || 0;
+        const m = parseInt(minutos, 10) || 0;
+        const s = parseInt(segundos, 10) || 0;
+        const totalSegundos = (h * 3600) + (m * 60) + s;
+
+        if (totalSegundos <= 0) {
+            return res.status(400).json({ success: false, message: 'O tempo a adicionar deve ser superior a 0.' });
+        }
+
+        const duracaoFormatada = converterSegundosParaDuracao(totalSegundos);
+
+        const agoraInjecao = new Date();
+        const dataInicioEstimada = new Date(agoraInjecao.getTime() - (totalSegundos * 1000));
+        const motivoDescricao = motivo ? String(motivo).trim() : 'Injeção Manual por Mestre';
+
+        const resumoRank = await obterPosicaoEResumoRanking(targetNickname);
+
+        const novoTurnoManual = {
+            data: agoraInjecao,
+            inicioEm: dataInicioEstimada,
+            fimEm: agoraInjecao,
+            duracao: duracaoFormatada,
+            segundosTotais: totalSegundos,
+            manual: true,
+            posicaoRanking: resumoRank.posicao,
+            totalAcumuladoFormatado: resumoRank.totalFormatado,
+            motivoEncerramento: `Injeção Manual por Mestre: ${motivoDescricao}`,
+            fotoComprovante: motivo ? `Injeção Manual por Mestre: ${motivoDescricao}` : 'Injeção Manual por Mestre',
+            comprovantesVerificacao: []
+        };
+
+        const notif = {
+            titulo: '⏱️ Tempo Adicionado Manualmente',
+            mensagem: `O Comando (Mestre) adicionou ${duracaoFormatada} ao teu histórico. Motivo: ${motivo || 'Ajuste operacional'}.`,
+            data: new Date()
+        };
+
+        // Adiciona apenas ao histórico sem alterar estadoTurno, inicioPlantao nem segundosAcumulados do plantão ativo
+        const resultado = await User.updateOne(
+            { nickname: new RegExp('^' + targetNickname.trim() + '$', 'i') },
+            { $push: { historicoTurnos: novoTurnoManual, caixaEntrada: notif } }
+        );
+
+        if (resultado.matchedCount === 0) return res.status(404).json({ success: false, message: 'Membro alvo não encontrado.' });
+
+        io.emit('operacional:turno_atualizado', { nickname: targetNickname.toLowerCase() });
+        io.emit('recarregar_perfil_membro', { nickname: targetNickname });
+        io.emit('ranking:atualizado');
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname, 'Injeção Manual de Tempo', `Adicionado ${duracaoFormatada} para ${targetNickname} por Mestre. Motivo: ${motivo}`);
+        res.json({ success: true, message: `Adicionado com sucesso ${duracaoFormatada} para ${targetNickname}!` });
+    } catch (error) {
+        res.status(500).json({ success: false, message: 'Erro interno ao adicionar tempo: ' + error.message });
+    }
+});
+
+app.get('/api/membro/provas/status/:nickname', async (req, res) => {
+    try {
+        const membro = await User.findOne(
+            { nickname: new RegExp('^' + req.params.nickname + '$', 'i') },
+            'cargo cooldownProvaAte historicoTurnos.duracao historicoTurnos.data historicoTurnos.manual'
+        ).lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        let horasRestantesCooldown = 0;
+        let bloqueadoPorCooldown = false;
+        if (membro.cooldownProvaAte) {
+            const dataCooldown = new Date(membro.cooldownProvaAte);
+            const agora = new Date();
+            if (agora < dataCooldown) {
+                bloqueadoPorCooldown = true;
+                horasRestantesCooldown = Math.ceil((dataCooldown - agora) / (1000 * 60 * 60));
+            }
+        }
+
+        const turnosValidos = (membro.historicoTurnos || []).filter(t => turnoEstaNoHorarioPermitido(t));
+        const totalSegundos = turnosValidos.reduce((acc, t) => acc + converterDuracaoParaSegundos(t.duracao), 0);
+        const totalHoras = totalSegundos / 3600;
+
+        const configHoras = await obterConfigHorasProvas();
+        const cargoAtual = membro.cargo || 'Privado';
+
+        // Lista completa de todas as provas para consulta transparente de metas por qualquer soldado
+        const catalogoProvas = [
+            {
+                cargoAlvo: 'Sargento',
+                horasExigidas: configHoras.sargento,
+                dificuldade: 'Nível 1 (Básico)',
+                descricao: 'Conduta disciplinar (Cap. 4), regras de formação militar em 5 minutos (Cap. 5) e Códigos Q fundamentais (QSL, QAP, QTH, QTA).',
+                liberada: totalHoras >= configHoras.sargento && (cargoAtual === 'Soldado' || cargoAtual === 'Privado')
+            },
+            {
+                cargoAlvo: 'Tenente',
+                horasExigidas: configHoras.tenente,
+                dificuldade: 'Nível 2 (Intermediário)',
+                descricao: 'Comando de patrulhas mistas, hierarquia e fonia de rádio (Cap. 6), cumprimento de 7h semanais e limite de 3 dias de ausência (Cap. 7) e regras de pacificação.',
+                liberada: totalHoras >= configHoras.tenente && cargoAtual === 'Sargento'
+            },
+            {
+                cargoAlvo: 'Major',
+                horasExigidas: configHoras.major,
+                dificuldade: 'Nível 3 (Avançado)',
+                descricao: 'Gestão tática do efetivo, coordenação de C4/COPOM, sanções por vazamento e conluio (Cap. 4), derrotas territoriais e Códigos Q de comando geral.',
+                liberada: totalHoras >= configHoras.major && cargoAtual === 'Tenente'
+            },
+            {
+                cargoAlvo: 'Coronel',
+                horasExigidas: configHoras.coronel || 100,
+                dificuldade: 'Nível Máximo (Exame Supremo - 100 Horas)',
+                descricao: 'A mais difícil e abrangente avaliação do Exército Brasileiro! Cobra todas as regras do regulamento, autoridade disciplinar autônoma, limite de 8 líderes (7 Coronéis + 1 General), as 3 vagas de plantão de 3h, elaboração rigorosa de relatório de recrutamento/farda e responsabilidade pelas missões do efetivo.',
+                liberada: totalHoras >= (configHoras.coronel || 100) && cargoAtual === 'Major'
+            }
+        ];
+
+        let provaDisponivelPara = null;
+        let horasNecessariasProxima = 0;
+
+        if (cargoAtual === 'Soldado' || cargoAtual === 'Privado') {
+            horasNecessariasProxima = configHoras.sargento;
+            if (totalHoras >= configHoras.sargento) provaDisponivelPara = 'Sargento';
+        } else if (cargoAtual === 'Sargento') {
+            horasNecessariasProxima = configHoras.tenente;
+            if (totalHoras >= configHoras.tenente) provaDisponivelPara = 'Tenente';
+        } else if (cargoAtual === 'Tenente') {
+            horasNecessariasProxima = configHoras.major;
+            if (totalHoras >= configHoras.major) provaDisponivelPara = 'Major';
+        } else if (cargoAtual === 'Major') {
+            horasNecessariasProxima = configHoras.coronel || 100;
+            if (totalHoras >= (configHoras.coronel || 100)) provaDisponivelPara = 'Coronel';
+        }
+
+        const horasFaltando = Math.max(0, (horasNecessariasProxima - totalHoras).toFixed(1));
+
+        res.json({
+            success: true,
+            bloqueadoPorCooldown,
+            horasRestantes: horasRestantesCooldown,
+            totalHoras: totalHoras.toFixed(1),
+            cargoAtual,
+            provaDisponivelPara,
+            horasFaltando,
+            catalogoProvas
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao verificar status de provas.' });
+    }
+});
+
+app.post('/api/membro/provas/submeter', async (req, res) => {
+    try {
+        const { nickname, cargoAlvo, respostas } = req.body;
+        const membro = await User.findOne({ nickname: new RegExp('^' + nickname + '$', 'i') }, '_id cargo').lean();
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        // Gabaritos oficiais com progressão exata de 3 a 4 perguntas por cargo:
+        // Sargento: 7 perguntas | Tenente: 11 perguntas (+4) | Major: 14 perguntas (+3) | Coronel: 18 perguntas (+4, prova suprema entre 15 e 20)
+        if (cargoAlvo === 'Sargento') {
+            gabarito = {
+                q1: 'b', // 5 minutos de formação
+                q2: 'b', // Apenas levantar mão
+                q3: 'c', // Regra de máscara no rádio
+                q4: 'a', // Saída de base comunicada
+                q5: 'b', // QSL, QAP, QTH, QTA
+                q6: 'b', // Armas no coldre
+                q7: 'a'  // Respeito à cadeia de comando
+            };
+        } else if (cargoAlvo === 'Tenente') {
+            gabarito = {
+                q1: 'c', // 7h semanais e máx 3 dias
+                q2: 'b', // Tratamento formal ao oficial
+                q3: 'c', // QSY, QSP, QTC, QRT
+                q4: 'a', // Antecedência de 24h e 10 policiais
+                q5: 'b', // QAP 1, QAP 2 e VTR
+                q6: 'b', // Punições de invasão (INA e FAIL)
+                q7: 'a', // Composição da patrulha mista (1 Ten, 1 Sarg, 1 Priv)
+                q8: 'c', // QRA, QTH, QRU
+                q9: 'b', // Proibição de celular e conversa paralela
+                q10: 'a', // Invasão ao PS das 08h-12h e 13h-00h
+                q11: 'c'  // Regra de reparo imediato de viatura
+            };
+        } else if (cargoAlvo === 'Major') {
+            gabarito = {
+                q1: 'a', // Pacificação às máfias e facções
+                q2: 'c', // QST, QSM, QTE, QSO
+                q3: 'b', // Inatividade 24h facção e 12h máfia
+                q4: 'c', // Traição militar / conluio
+                q5: 'b', // Formação em 5 min no C4/COPOM
+                q6: 'b', // Fiscalização de 7h e 3 dias
+                q7: 'b', // Maleta durante invasão no EB
+                q8: 'a', // Proibição de aliados
+                q9: 'b', // QRG, QTR, QTU
+                q10: 'c', // Procedimento disciplinar gravíssimo
+                q11: 'a', // Condução irresponsável e VTR particular
+                q12: 'b', // Pausa obrigatória na quinta das 22h-23h
+                q13: 'a', // Invasão de famílias ao EB proibida
+                q14: 'c'  // Fonia em silêncio (QRL) em formação
+            };
+        } else if (cargoAlvo === 'Coronel') {
+            // PROVA DE CORONEL SUPREMA (18 perguntas profundas cobrindo todo o regulamento e plantão de 3h)
+            gabarito = {
+                q1: 'c', // Horário regulamentar 17h às 02h e dispensa com líderes
+                q2: 'b', // Limite máximo de líderes (7 Coronéis + 1 General = 8)
+                q3: 'a', // Autonomia disciplinar sumária do Coronel e General
+                q4: 'c', // Plantão de Coronel (3h, até 3 vagas, aviso geral de liderança)
+                q5: 'b', // Relatório de recrutamento e fardamento com WhatsApp e level
+                q6: 'a', // Cap. 4.16 e 4.17 (Máscara e Saída de Base)
+                q7: 'c', // Cap. 5.1 e 5.2 (Formação 5 min e levantar mão)
+                q8: 'b', // Cap. 7.1 e 7.2 (7h semanais e 3 dias de ausência)
+                q9: 'b', // Códigos Q de tráfego e comando (QRL, QSL, QSY, QTR, QTC)
+                q10: 'a', // Sanções e proibição de teaser/cassetete em pacificação
+                q11: 'c', // Rebaixamento / Sanção por negligência do Coronel de Turno
+                q12: 'b', // Fiscalização de fardamento militar e identificação
+                q13: 'a', // Limite de 1 plantão ativo simultâneo por Coronel
+                q14: 'b', // Exclusividade de armas letais em operações
+                q15: 'c', // Regra de inatividade pós-vitória (24h facção / 12h máfia)
+                q16: 'a', // Vazamento de informações e conluio (exclusão sumária)
+                q17: 'b', // Procedimento de preenchimento e cobrança do relatório
+                q18: 'c'  // Supervisão das missões do efetivo durante o plantão
+            };
+        } else {
+            gabarito = { q1: 'a', q2: 'b', q3: 'b' };
+        }
+
+        let totalPerguntas = Object.keys(gabarito).length;
+        let acertos = 0;
+        for (const [chave, respEsperada] of Object.entries(gabarito)) {
+            if (respostas && String(respostas[chave]).toLowerCase() === respEsperada) {
+                acertos++;
+            }
+        }
+
+        const aprovado = totalPerguntas > 0 ? (acertos / totalPerguntas) >= 0.7 : false;
+
+        if (aprovado) {
+            await User.updateOne(
+                { _id: membro._id },
+                {
+                    $set: { cargo: cargoAlvo, cooldownProvaAte: null },
+                    $push: {
+                        historicoPromocoes: { novoCargo: cargoAlvo, cargoAnterior: membro.cargo, data: new Date() }
+                    }
+                }
+            );
+
+            // Notificação individual exclusiva de aprovação no exame
+            await enviarNotificacaoMembro(membro._id, {
+                titulo: '🎉 Aprovado no Exame Oficial!',
+                mensagem: `Parabéns! Foste aprovado no exame e promovido a <b>${cargoAlvo}</b>!`,
+                tag: 'aprovado_prova_' + Date.now(),
+                url: '/dashboard.html'
+            });
+
+            const payloadExame = {
+                userId: membro._id,
+                _id: membro._id,
+                nickname: nickname,
+                cargo: cargoAlvo,
+                status: 'ativo'
+            };
+            io.emit('usuario:atualizado', payloadExame);
+            io.emit('operacional:atualizado', payloadExame);
+            io.emit('membro:promovido', payloadExame);
+            io.emit('atualizar_status_geral_tropa');
+            io.emit('atualizar_cargo_usuario', { nickname: nickname.toLowerCase(), novoCargo: cargoAlvo });
+            await registarLogAdmin(nickname, 'Aprovação em Exame', `Membro aprovado em exame e promovido a ${cargoAlvo}.`);
+            res.json({ success: true, aprovado: true, message: `Parabéns! Passaste na prova e foste promovido a ${cargoAlvo}!` });
+        } else {
+            const dataCooldown = new Date();
+            dataCooldown.setHours(dataCooldown.getHours() + 24);
+            await User.updateOne({ _id: membro._id }, { $set: { cooldownProvaAte: dataCooldown } });
+
+            await enviarNotificacaoMembro(membro._id, {
+                titulo: '📝 Resultado do Exame',
+                mensagem: `Exame finalizado com ${acertos}/${totalPerguntas} acertos. Novo teste disponível em 24h.`,
+                tag: 'resultado_prova_' + Date.now(),
+                url: '/dashboard.html'
+            });
+
+            await registarLogAdmin(nickname, 'Reprovação em Exame', `Membro reprovado no exame para ${cargoAlvo}.`);
+            res.json({ success: true, aprovado: false, message: `Infelizmente obtiviste ${acertos}/${totalPerguntas} acertos. Cooldown de 24h ativado.` });
+        }
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro interno ao processar prova.' });
+    }
+});
+
+async function obterConfigSorteio() {
+    let config = await ConfigSorteio.collection.findOne({ chave: 'sorteio_ativo' });
+    if (!config) {
+        const novoConfig = {
+            chave: 'sorteio_ativo',
+            ganhadoresCiclo: [],
+            dataUltimoReset: null,
+            dataUltimoResetUmTurno: null,
+            cicloReset: obterDataCicloBrasil()
+        };
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            { $set: novoConfig },
+            { upsert: true }
+        );
+        return novoConfig;
+    }
+    return config;
+}
+
+app.get('/api/admin/sorteio/status', async (req, res) => {
+    try {
+        const config = await obterConfigSorteio();
+        res.json({ success: true, agendamento: null, ganhadoresCiclo: config.ganhadoresCiclo || [] });
+    } catch (e) {
+        res.json({ success: true, agendamento: null, ganhadoresCiclo: [] });
+    }
+});
+
+app.get('/api/admin/sorteio/elegiveis', async (req, res) => {
+  try {
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+    const cicloAtual = obterDataCicloBrasil();
+
+    // Se o corte foi feito no mesmo ciclo operacional, respeita o timestamp do reset persistido
+    let dataCorte = null;
+    if (config.dataUltimoReset && config.cicloReset === cicloAtual) {
+        dataCorte = new Date(config.dataUltimoReset).getTime();
+    }
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.duracao': 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      let totalSegundos = 0;
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-25);
+      for (let i = 0; i < turnos.length; i++) {
+          const t = turnos[i];
+          const tempoTurno = new Date(t.data).getTime();
+          if (dataCorte && tempoTurno <= dataCorte) continue;
+          if (turnoEstaNoHorarioPermitido(t) && turnoPertenceAoCicloAtual(t)) {
+              totalSegundos += converterDuracaoParaSegundos(t.duracao);
+          }
+      }
+
+      return totalSegundos >= 7200;
+    });
+
+    res.json({ success: true, elegiveis: elegiveis.map(m => ({ id: m._id, nickname: m.nickname, cargo: m.cargo || 'Privado' })) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Erro ao carregar elegíveis.' });
+  }
+});
+
+async function executarResetCiclo(req, res) {
+    try {
+        const { adminNickname } = req.body || {};
+        const agora = new Date();
+        const cicloAtual = obterDataCicloBrasil();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            {
+                $set: {
+                    chave: 'sorteio_ativo',
+                    dataUltimoReset: agora,
+                    cicloReset: cicloAtual
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset de Elegíveis (2h+)', `Lista de elegíveis resetada com persistência por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Elegíveis de 2h+ resetados com sucesso no banco de dados!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar elegíveis: ' + e.message });
+    }
+}
+
+app.post('/api/admin/sorteio/resetar-ciclo', async (req, res) => {
+    try {
+        const { adminNickname } = req.body || {};
+        const agora = new Date();
+        const cicloAtual = obterDataCicloBrasil();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            {
+                $set: {
+                    chave: 'sorteio_ativo',
+                    ganhadoresCiclo: [],
+                    dataUltimoReset: agora,
+                    dataUltimoResetUmTurno: agora,
+                    cicloReset: cicloAtual
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset Geral de Sorteio', `Ciclo e ganhadores zerados por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Ciclo completo de sorteio resetado com sucesso!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar ciclo: ' + e.message });
+    }
+});
+
+app.post('/api/admin/sorteio/resetar-elegiveis', executarResetCiclo);
+
+app.post('/api/admin/sorteio/resetar-elegiveis-um-turno', async (req, res) => {
+    try {
+        const { adminNickname } = req.body || {};
+        const agora = new Date();
+        const cicloAtual = obterDataCicloBrasil();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'sorteio_ativo' },
+            {
+                $set: {
+                    dataUltimoResetUmTurno: agora,
+                    cicloResetUmTurno: cicloAtual
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Reset de Elegíveis (1 Turno)', `Lista de elegíveis de 1 turno resetada no banco por ${adminNickname || 'Comando'}.`);
+        res.json({ success: true, message: 'Elegíveis de 1 turno resetados com sucesso no banco de dados!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao resetar elegíveis de 1 turno: ' + e.message });
+    }
+});
+
+app.post('/api/admin/sorteio/realizar', async (req, res) => {
+  try {
+    const { premios, adminNickname } = req.body;
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+    const dataCorte = config.dataUltimoReset ? new Date(config.dataUltimoReset).getTime() : null;
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.duracao': 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      let totalSegundos = 0;
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-25);
+      for (let i = 0; i < turnos.length; i++) {
+          const t = turnos[i];
+          if (dataCorte && new Date(t.data).getTime() <= dataCorte) continue;
+          if (turnoEstaNoHorarioPermitido(t) && turnoPertenceAoCicloAtual(t)) {
+              totalSegundos += converterDuracaoParaSegundos(t.duracao);
+          }
+      }
+
+      return totalSegundos >= 7200;
+    });
+
+    if (elegiveis.length === 0) {
+        return res.json({ success: false, message: 'Não há elegíveis disponíveis no momento.' });
+    }
+
+    const premiosLista = premios ? premios.split(',').map(p => p.trim()).filter(Boolean) : ['Prêmio Oficial'];
+    const premioSorteado = premiosLista[0] || 'Prêmio Oficial';
+
+    const indiceVencedor = Math.floor(Math.random() * elegiveis.length);
+    const vencedor = elegiveis[indiceVencedor];
+    const vencedorLower = vencedor.nickname.toLowerCase().trim();
+
+    await ConfigSorteio.collection.updateOne(
+        { chave: 'sorteio_ativo' },
+        { $addToSet: { ganhadoresCiclo: vencedorLower } },
+        { upsert: true }
+    );
+
+    const participantesNomes = elegiveis.map(e => e.nickname);
+
+    // Se o prêmio for monetário (ex: R$ 50.000), credita na carteira digital do ganhador
+    const matchValorPremio = String(premioSorteado).replace(/\./g, '').match(/R?\$?\s*(\d+)/i);
+    let valorMonetarioAdicionado = 0;
+    if (matchValorPremio && matchValorPremio[1]) {
+        valorMonetarioAdicionado = parseInt(matchValorPremio[1], 10) || 0;
+    }
+
+    const updateGanhador = {
+        $push: {
+            historicoSorteios: { premio: premioSorteado, data: new Date() },
+            caixaEntrada: {
+                titulo: '🏆 Vencedor da Roleta Oficial!',
+                mensagem: `Parabéns! Foste sorteado na roleta oficial de 2h e ganhaste: <b>${premioSorteado}</b>!`,
+                data: new Date()
+            }
+        }
+    };
+
+    if (valorMonetarioAdicionado > 0) {
+        updateGanhador.$inc = { carteiraSaldo: valorMonetarioAdicionado };
+    }
+
+    await User.updateOne({ _id: vencedor._id }, updateGanhador);
+
+    // Dispara Web Push limpo e exclusivo para o vencedor se possuir subscription ativa
+    try {
+        const ganhadorComPush = await User.findById(vencedor._id, 'pushSubscription').lean();
+        if (ganhadorComPush && ganhadorComPush.pushSubscription && ganhadorComPush.pushSubscription.endpoint) {
+            const pushPayload = JSON.stringify({
+                id: 'sorteio_vencedor_' + Date.now(),
+                tag: 'sorteio_vencedor',
+                title: '🏆 PARABÉNS! VOCÊ FOI SORTEADO!',
+                body: `Você venceu a roleta oficial e ganhou: ${premioSorteado}!`,
+                url: '/dashboard.html'
+            });
+            webpush.sendNotification(ganhadorComPush.pushSubscription, pushPayload).catch(async (err) => {
+                if (err.statusCode === 410 || err.statusCode === 404) {
+                    await User.updateOne({ _id: vencedor._id }, { $unset: { pushSubscription: 1 } });
+                }
+            });
+        }
+    } catch (ePush) {
+        console.warn("Aviso ao enviar push ao ganhador:", ePush.message);
+    }
+
+    io.emit('girar_roleta_ao_vivo', {
+        participantes: participantesNomes,
+        vencedor: vencedor.nickname,
+        cargoVencedor: vencedor.cargo || 'Privado',
+        indiceVencedor: indiceVencedor,
+        premio: premioSorteado
+    });
+
+    io.emit('vencedor_sorteio_notificacao', {
+        nickname: vencedor.nickname,
+        premio: premioSorteado,
+        modalidade: 'Roleta Oficial (2h+)'
+    });
+    io.emit('atualizar_status_geral_tropa');
+
+    await registarLogAdmin(adminNickname || 'Comando', 'Giro da Roleta Oficial', `Vencedor: ${vencedor.nickname} | Prêmio: ${premioSorteado} (Realizado por ${adminNickname || 'Comando'})`);
+
+    res.json({
+        success: true,
+        ganhadores: [{ nickname: vencedor.nickname, cargo: vencedor.cargo, premio: premioSorteado }]
+    });
+  } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao realizar sorteio na roleta: ' + e.message });
+  }
+});
+
+app.get('/api/admin/sorteio/elegiveis-um-turno', async (req, res) => {
+  try {
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+    const cicloAtual = obterDataCicloBrasil();
+
+    let dataCorte = null;
+    if (config.dataUltimoResetUmTurno && config.cicloResetUmTurno === cicloAtual) {
+        dataCorte = new Date(config.dataUltimoResetUmTurno).getTime();
+    }
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-20);
+
+      return turnos.some(t => {
+          const tempoTurno = new Date(t.data).getTime();
+          if (dataCorte && tempoTurno <= dataCorte) return false;
+          return turnoPertenceAoCicloAtual(t);
+      });
+    });
+
+    res.json({ success: true, elegiveis: elegiveis.map(m => ({ id: m._id, nickname: m.nickname, cargo: m.cargo || 'Privado' })) });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Erro ao carregar elegíveis de 1 turno.' });
+  }
+});
+
+app.post('/api/admin/sorteio/realizar-um-turno', async (req, res) => {
+  try {
+    const { premios, adminNickname } = req.body;
+    const config = await obterConfigSorteio();
+    const ganhadoresCiclo = config.ganhadoresCiclo || [];
+
+    const membros = await User.find(
+        { 'historicoTurnos.0': { $exists: true } },
+        {
+            nickname: 1,
+            cargo: 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.manual': 1
+        }
+    ).lean();
+
+    const elegiveis = membros.filter(m => {
+      const nicknameLower = m.nickname.toLowerCase().trim();
+      if (ganhadoresCiclo.includes(nicknameLower)) return false;
+
+      const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
+      const turnos = turnosRaw.slice(-20);
+
+      return turnos.some(t => turnoPertenceAoCicloAtual(t));
+    });
+
+    if (elegiveis.length === 0) {
+        return res.json({ success: false, message: 'Não há operacionais elegíveis (com turnos hoje e que ainda não ganharam) disponíveis no momento.' });
+    }
+
+    const premiosLista = premios ? premios.split(',').map(p => p.trim()).filter(Boolean) : ['Prêmio Oficial'];
+    const premioSorteado = premiosLista[0] || 'Prêmio Oficial';
+
+    const indiceVencedor = Math.floor(Math.random() * elegiveis.length);
+    const vencedor = elegiveis[indiceVencedor];
+    const vencedorLower = vencedor.nickname.toLowerCase().trim();
+
+    await ConfigSorteio.collection.updateOne(
+        { chave: 'sorteio_ativo' },
+        { $addToSet: { ganhadoresCiclo: vencedorLower } },
+        { upsert: true }
+    );
+
+    // Se o prêmio for monetário, credita na carteira digital do ganhador
+    const matchValorPremio1T = String(premioSorteado).replace(/\./g, '').match(/R?\$?\s*(\d+)/i);
+    let valorMonetario1T = 0;
+    if (matchValorPremio1T && matchValorPremio1T[1]) {
+        valorMonetario1T = parseInt(matchValorPremio1T[1], 10) || 0;
+    }
+
+    const updateGanhador1T = {
+        $push: {
+            historicoSorteios: { premio: premioSorteado, data: new Date() },
+            caixaEntrada: {
+                titulo: '🏆 Vencedor da Roleta (1 Turno Hoje)!',
+                mensagem: `Parabéns! Foste sorteado na roleta diária de 1 turno e ganhaste: <b>${premioSorteado}</b>!`,
+                data: new Date()
+            }
+        }
+    };
+
+    if (valorMonetario1T > 0) {
+        updateGanhador1T.$inc = { carteiraSaldo: valorMonetario1T };
+    }
+
+    await User.updateOne({ _id: vencedor._id }, updateGanhador1T);
+
+    // Envia Web Push para o vencedor se ativo
+    try {
+        const ganhadorComPush = await User.findById(vencedor._id, 'pushSubscription').lean();
+        if (ganhadorComPush && ganhadorComPush.pushSubscription && ganhadorComPush.pushSubscription.endpoint) {
+            const pushPayload = JSON.stringify({
+                id: 'sorteio_1turno_' + Date.now(),
+                tag: 'sorteio_vencedor',
+                title: '🏆 PARABÉNS! VOCÊ FOI SORTEADO!',
+                body: `Você venceu o sorteio diário de 1 turno e ganhou: ${premioSorteado}!`,
+                url: '/dashboard.html'
+            });
+            webpush.sendNotification(ganhadorComPush.pushSubscription, pushPayload).catch(async (err) => {
+                if (err.statusCode === 410 || err.statusCode === 404) {
+                    await User.updateOne({ _id: vencedor._id }, { $unset: { pushSubscription: 1 } });
+                }
+            });
+        }
+    } catch (ePush) {
+        console.warn("Aviso ao enviar push ao ganhador de 1 turno:", ePush.message);
+    }
+
+    io.emit('vencedor_sorteio_notificacao', {
+        nickname: vencedor.nickname,
+        premio: premioSorteado,
+        modalidade: 'Sorteio de 1 Turno'
+    });
+    io.emit('atualizar_status_geral_tropa');
+
+    await registarLogAdmin(adminNickname || 'Comando', 'Giro Roleta 1 Turno Hoje', `Vencedor: ${vencedor.nickname} | Prêmio: ${premioSorteado} (Realizado por ${adminNickname || 'Comando'})`);
+
+    res.json({
+        success: true,
+        ganhadores: [{ nickname: vencedor.nickname, cargo: vencedor.cargo, premio: premioSorteado }]
+    });
+  } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao realizar sorteio: ' + e.message });
+  }
+});
+
+const usuariosOnline = {};
+io.on('connection', (socket) => {
+  socket.on('entrar_sala', (data) => {
+    let salaId = typeof data === 'string' ? data : (data.salaId || 'sala_geral_salazar');
+    let nickname = typeof data === 'string' ? 'Operacional' : (data.nickname || 'Operacional');
+    let cargo = typeof data === 'string' ? 'Privado' : (data.cargo || 'Privado');
+
+    socket.join(salaId);
+    usuariosOnline[socket.id] = { nickname, cargo, salaId };
+    atualizarEstadoOperacional(salaId);
+  });
+
+  socket.on('chat_mensagem', (data) => { io.to(data.salaId).emit('receber_mensagem', data); });
+
+  socket.on('entrar_canal_voz', (data) => {
+    let salaVozId = (data && data.salaId) ? data.salaId : 'sala_geral_salazar';
+    socket.join(salaVozId);
+    socket.nicknameVoz = (data && data.nickname) ? data.nickname : 'Operacional';
+    socket.cargoVoz = (data && data.cargo) ? data.cargo : 'Privado';
+    socket.salaVozId = salaVozId;
+
+    const lista = obterUtilizadoresVoz(salaVozId);
+    io.emit('utilizadores_no_voz', { salaId: salaVozId, usuarios: lista });
+  });
+
+  socket.on('obter_participantes_voz', (data) => {
+    let salaVozId = (data && data.salaId) ? data.salaId : 'sala_geral_salazar';
+    socket.emit('utilizadores_no_voz', { salaId: salaVozId, usuarios: obterUtilizadoresVoz(salaVozId) });
+  });
+
+  socket.on('sinal_WebRTC', (data) => {
+    if (data && data.to) {
+      io.to(data.to).emit('sinal_WebRTC', { from: socket.id, signal: data.signal });
+    }
+  });
+
+  socket.on('admin_mutar_membro', ({ targetSocketId, mutado }) => {
+    io.to(targetSocketId).emit('forcar_mute_servidor', { mutado });
+  });
+
+  socket.on('sair_canal_voz', () => {
+    if (socket.salaVozId) {
+      const sala = socket.salaVozId;
+      socket.leave(sala);
+      socket.salaVozId = null;
+      socket.nicknameVoz = null;
+      socket.cargoVoz = null;
+      io.emit('utilizadores_no_voz', { salaId: sala, usuarios: obterUtilizadoresVoz(sala) });
+    }
+  });
+
+  socket.on('disconnect', () => {
+    const user = usuariosOnline[socket.id];
+    if (user) {
+      delete usuariosOnline[socket.id];
+      atualizarEstadoOperacional(user.salaId);
+    }
+
+    if (socket.salaVozId) {
+      const sala = socket.salaVozId;
+      socket.leave(sala);
+      socket.salaVozId = null;
+      socket.nicknameVoz = null;
+      socket.cargoVoz = null;
+      io.emit('utilizadores_no_voz', { salaId: sala, usuarios: obterUtilizadoresVoz(sala) });
+    }
+  });
+});
+
+function obterUtilizadoresVoz(salaVozId) {
+  const socketsNaSala = io.sockets.adapter.rooms.get(salaVozId);
+  if (!socketsNaSala) return [];
+
+  const lista = [];
+  for (const socketId of socketsNaSala) {
+      const s = io.sockets.sockets.get(socketId);
+      if (s && s.nicknameVoz) {
+          lista.push({ id: s.id, nickname: s.nicknameVoz, cargo: s.cargoVoz || 'Privado' });
+      }
+  }
+  return lista;
+}
+
+// Endpoint para consulta imediata de quem está no canal de voz sem depender de eventos passados
+app.get('/api/voz/participantes/:salaId', (req, res) => {
+  const salaId = req.params.salaId || 'sala_geral_salazar';
+  res.json({ success: true, salaId, usuarios: obterUtilizadoresVoz(salaId) });
+});
+
+async function atualizarEstadoOperacional(salaId) {
+  const conexõesNaSala = Object.values(usuariosOnline).filter(u => u.salaId === salaId);
+  const unicosMap = {};
+  conexõesNaSala.forEach(u => { unicosMap[u.nickname] = u; });
+  const listaFormatada = Object.values(unicosMap);
+  io.to(salaId).emit('atualizar_usuarios_online', listaFormatada);
+  io.emit('atualizar_status_adm', listaFormatada);
+}
+
+const PORT = process.env.PORT || 10000;
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Servidor rodando na porta ${PORT} 🚀`);
+});
+
+/* === PROVA_SEMANAL_E_10_QUESTOES_VARIAVEIS === */
+const BANCO_10_QUESTOES_BASE = [
+  { id: 'q1', pergunta: 'Qual é a postura obrigatória de um membro ao iniciar um turno operacional?', opcoes: { a: 'Manter foco, rádio/comunicação ativa e registro correto', b: 'Ignorar ordens superiores durante o plantão', c: 'Ausentar-se sem aviso prévio' }, correta: 'a' },
+  { id: 'q2', pergunta: 'Em caso de dúvida sobre procedimento durante atendimento, qual deve ser a conduta?', opcoes: { a: 'Improvisar sem protocolo', b: 'Consultar as diretrizes oficiais ou a liderança responsável', c: 'Encerrar o turno imediatamente' }, correta: 'b' },
+  { id: 'q3', pergunta: 'Como deve ser tratada uma ocorrência com civil ou membro em situação tensa?', opcoes: { a: 'Com calma, clareza e respeito à hierarquia e regras', b: 'Com provocações verbais', c: 'Sem registrar o ocorrido' }, correta: 'a' },
+  { id: 'q4', pergunta: 'O que garante a validade das horas acumuladas no sistema de turnos?', opcoes: { a: 'Abertura, confirmação e encerramento regular do turno', b: 'Alterar o relógio do dispositivo', c: 'Deixar o turno aberto indefinidamente sem validação' }, correta: 'a' },
+  { id: 'q5', pergunta: 'Qual é a responsabilidade de quem ocupa subpatente (3º, 2º ou 1º grau)?', opcoes: { a: 'Servir de referência técnica e disciplinar para os novatos', b: 'Dispensa de cumprimento de metas e provas', c: 'Atuar sem prestar contas à gestão' }, correta: 'a' },
+  { id: 'q6', pergunta: 'Ao receber uma determinação operacional do comando, o que fazer?', opcoes: { a: 'Executar com agilidade e informar a conclusão', b: 'Adiar sem justificativa', c: 'Repassar a outro sem concluir' }, correta: 'a' },
+  { id: 'q7', pergunta: 'Qual critério deve orientar promoções e progressão de patentes/graus?', opcoes: { a: 'Desempenho, horas exigidas, conduta e aprovação nas avaliações', b: 'Apenas amizade ou pedido informal', c: 'Sorteio aleatório sem critério' }, correta: 'a' },
+  { id: 'q8', pergunta: 'Na avaliação semanal, qual é a nota mínima exigida para aprovação (corte de 70%)?', opcoes: { a: '70% de aproveitamento (mínimo de 7 de 10 questões)', b: '30% de aproveitamento', c: 'Apenas abrir a prova sem responder' }, correta: 'a' },
+  { id: 'q9', pergunta: 'O que ocorre com quem reprova ou fica inativo na prova semanal?', opcoes: { a: 'Está sujeito à regressão automática de 1 cargo conforme a regra semanal', b: 'Recebe bônus automático de patente', c: 'Não sofre nenhum efeito no histórico' }, correta: 'a' },
+  { id: 'q10', pergunta: 'Ao reportar uma falha ou ocorrência ao ADM, qual informação é essencial?', opcoes: { a: 'Identificação clara, horário/contexto e fatos objetivos', b: 'Apenas um emoji ou mensagem incompleta', c: 'Ocultar detalhes relevantes' }, correta: 'a' },
+  { id: 'q11', pergunta: 'Durante um plantão prolongado, o que fazer ao surgir verificação de continuidade?', opcoes: { a: 'Responder dentro do prazo para manter o turno válido', b: 'Ignorar o aviso na tela', c: 'Deslogar sem encerrar corretamente' }, correta: 'a' },
+  { id: 'q12', pergunta: 'Qual atitude fortalece o trabalho em equipe entre patentes e subpatentes?', opcoes: { a: 'Comunicação objetiva, apoio mútuo e respeito mútuo', b: 'Competição desleal interna', c: 'Falta de transparência nos registros' }, correta: 'a' },
+  { id: 'q13', pergunta: 'Em exames de grau (3º, 2º e 1º grau), o que é avaliado?', opcoes: { a: 'Domínio prático, responsabilidade pelo grau e consistência operacional', b: 'Apenas tempo parado online', c: 'Chute rápido sem leitura' }, correta: 'a' },
+  { id: 'q14', pergunta: 'Qual é a conduta correta diante de abuso ou quebra de regra por outro membro?', opcoes: { a: 'Documentar e encaminhar à administração com provas/relato', b: 'Revogar regras por conta própria', c: 'Encobrir infração grave' }, correta: 'a' },
+  { id: 'q15', pergunta: 'Por que cada prova possui 10 questões com variação entre aplicações?', opcoes: { a: 'Para avaliar conhecimento real de forma justa e variada', b: 'Para facilitar decorar respostas fixas', c: 'Para reduzir o conteúdo avaliado' }, correta: 'a' }
+];
+
+function gerar10QuestoesVariaveis(seedStr = "") {
+  const pool = BANCO_10_QUESTOES_BASE.map((q) => ({
+    ...q,
+    _rnd: Math.random() + (String(seedStr).length * 0.001)
+  }));
+  pool.sort((a, b) => a._rnd - b._rnd);
+  const selecionadas = pool.slice(0, 10).map((item, idx) => {
+    const letras = ["a", "b", "c"];
+    const pares = letras.map((l) => ({ texto: item.opcoes[l], ehCorreta: l === item.correta }));
+    pares.sort(() => Math.random() - 0.5);
+    const novasOpcoes = {};
+    let novaCorreta = "a";
+    pares.forEach((p, i) => {
+      const letraDestino = letras[i];
+      novasOpcoes[letraDestino] = p.texto;
+      if (p.ehCorreta) novaCorreta = letraDestino;
+    });
+    return {
+      numero: idx + 1,
+      chave: `q${idx + 1}`,
+      pergunta: item.pergunta,
+      opcoes: novasOpcoes,
+      correta: novaCorreta
+    };
+  });
+  return selecionadas;
+}
+
+const HIERARQUIA_CARGOS_PROVA = [
+  'Privado', 'Soldado',
+  '3º Sargento', '2º Sargento', '1º Sargento', 'Sargento',
+  '3º Tenente', '2º Tenente', '1º Tenente', 'Tenente',
+  '3º Major', '2º Major', '1º Major', 'Major',
+  '3º Coronel', '2º Coronel', '1º Coronel', 'Coronel', 'Coronel All', 'General'
+];
+
+function calcularCargoRegressao1Nivel(cargoAtual) {
+  const atual = String(cargoAtual || 'Privado').trim();
+  const idx = HIERARQUIA_CARGOS_PROVA.findIndex((c) => c.toLowerCase() === atual.toLowerCase());
+  if (idx > 0) return HIERARQUIA_CARGOS_PROVA[idx - 1];
+  return 'Privado';
+}
+
+let estadoProvaSemanalAtiva = {
+  ativa: false,
+  enviadaEm: null,
+  cortePercentual: 70,
+  regressaoAutomatica: true,
+  totalQuestoes: 10,
+  participantes: {}
+};
+
+app.get('/api/membro/provas/questoes', async (req, res) => {
+  try {
+    const { nickname = '', cargoAlvo = '', grau = '' } = req.query || {};
+    const questoes = gerar10QuestoesVariaveis(`${nickname}:${cargoAlvo}:${grau}:${Date.now()}`);
+    const gabaritoDinamico = {};
+    questoes.forEach((q) => { gabaritoDinamico[q.chave] = q.correta; });
+    return res.json({
+      success: true,
+      totalQuestoes: questoes.length,
+      cargoAlvo,
+      grau,
+      questoes,
+      gabarito: gabaritoDinamico
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao gerar 10 questões variáveis.' });
+  }
+});
+
+app.post('/api/admin/prova-semanal/enviar', async (req, res) => {
+  try {
+    const { corte = 70, regressao = true } = req.body || {};
+    const todosUsuarios = typeof User !== "undefined" && User.find ? await User.find({}, "_id nickname cargo status").lean() : [];
+    const participantes = {};
+    for (const u of todosUsuarios) {
+      const nickKey = String(u.nickname || "").trim().toLowerCase();
+      if (!nickKey) continue;
+      const questoesMembro = gerar10QuestoesVariaveis(nickKey);
+      const gabMembro = {};
+      questoesMembro.forEach((q) => { gabMembro[q.chave] = q.correta; });
+      participantes[nickKey] = {
+        nickname: u.nickname,
+        cargoInicial: u.cargo || "Privado",
+        respondida: false,
+        aprovado: null,
+        notaPercentual: 0,
+        questoes: questoesMembro,
+        gabarito: gabMembro
+      };
+    }
+    estadoProvaSemanalAtiva = {
+      ativa: true,
+      enviadaEm: new Date().toISOString(),
+      cortePercentual: Number(corte) || 70,
+      regressaoAutomatica: regressao !== false,
+      totalQuestoes: 10,
+      participantes
+    };
+    return res.json({
+      success: true,
+      message: `Prova semanal (10 questões variáveis, corte ${estadoProvaSemanalAtiva.cortePercentual}%) enviada para ${Object.keys(participantes).length} membro(s).`,
+      totalMembros: Object.keys(participantes).length,
+      totalQuestoes: 10,
+      cortePercentual: estadoProvaSemanalAtiva.cortePercentual
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao enviar prova semanal: ' + err.message });
+  }
+});
+
+app.post('/api/admin/prova-semanal/encerrar-pendentes', async (req, res) => {
+  try {
+    const corteMin = Number(estadoProvaSemanalAtiva.cortePercentual || 70);
+    let rebaixados = 0;
+    const detalhes = [];
+    for (const [nickKey, info] of Object.entries(estadoProvaSemanalAtiva.participantes || {})) {
+      if (!info.respondida || Number(info.notaPercentual || 0) < corteMin) {
+        const novoCargo = calcularCargoRegressao1Nivel(info.cargoInicial);
+        if (typeof User !== "undefined" && User.updateOne) {
+          await User.updateOne(
+            { nickname: new RegExp("^" + nickKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i") },
+            { $set: { cargo: novoCargo } }
+          );
+        }
+        info.aprovado = false;
+        info.cargoFinal = novoCargo;
+        rebaixados++;
+        detalhes.push({ nickname: info.nickname, de: info.cargoInicial, para: novoCargo });
+      }
+    }
+    estadoProvaSemanalAtiva.ativa = false;
+    return res.json({
+      success: true,
+      message: `Prova semanal encerrada. ${rebaixados} membro(s) com nota abaixo de ${corteMin}% ou pendente(s) regrediram 1 cargo.`,
+      rebaixados,
+      cortePercentual: corteMin,
+      detalhes
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao encerrar pendentes da prova semanal: ' + err.message });
+  }
+});
+
+app.post('/api/membro/prova-semanal/submeter', async (req, res) => {
+  try {
+    const { nickname = "", respostas = {}, gabaritoCliente = null } = req.body || {};
+    const nickKey = String(nickname).trim().toLowerCase();
+    const part = estadoProvaSemanalAtiva.participantes[nickKey];
+    const gab = (part && part.gabarito) || gabaritoCliente || {};
+    const chaves = Object.keys(gab);
+    const totalQ = chaves.length > 0 ? chaves.length : 10;
+    let acertos = 0;
+    for (const k of chaves) {
+      if (respostas && String(respostas[k] || "").toLowerCase() === String(gab[k] || "").toLowerCase()) {
+        acertos++;
+      }
+    }
+    const percentual = Math.round((acertos / totalQ) * 100);
+    const corte = Number(estadoProvaSemanalAtiva.cortePercentual || 70);
+    const aprovado = percentual >= corte;
+    let novoCargo = null;
+    if (part) {
+      part.respondida = true;
+      part.notaPercentual = percentual;
+      part.aprovado = aprovado;
+      if (!aprovado && estadoProvaSemanalAtiva.regressaoAutomatica) {
+        novoCargo = calcularCargoRegressao1Nivel(part.cargoInicial);
+        part.cargoFinal = novoCargo;
+        if (typeof User !== "undefined" && User.updateOne) {
+          await User.updateOne(
+            { nickname: new RegExp("^" + nickKey.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "$", "i") },
+            { $set: { cargo: novoCargo } }
+          );
+        }
+      }
+    }
+    return res.json({
+      success: true,
+      aprovado,
+      acertos,
+      totalQuestoes: totalQ,
+      percentual,
+      cortePercentual: corte,
+      novoCargo,
+      message: aprovado
+        ? `Aprovado na prova semanal com ${percentual}% (${acertos}/${totalQ}, corte ${corte}%).`
+        : `Reprovado na prova semanal com ${percentual}% (${acertos}/${totalQ}, corte ${corte}%).${novoCargo ? " Cargo regredido 1 nível para: " + novoCargo : ""}`
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao submeter prova semanal: ' + err.message });
+  }
+});
+
+app.get('/api/membro/prova-semanal/status/:nickname', async (req, res) => {
+  try {
+    const nickKey = String(req.params.nickname || "").trim().toLowerCase();
+    const part = (estadoProvaSemanalAtiva && estadoProvaSemanalAtiva.participantes && estadoProvaSemanalAtiva.participantes[nickKey]) || null;
+    return res.json({
+      success: true,
+      ativa: Boolean(estadoProvaSemanalAtiva && estadoProvaSemanalAtiva.ativa),
+      respondida: Boolean(part && part.respondida),
+      cortePercentual: (estadoProvaSemanalAtiva && estadoProvaSemanalAtiva.cortePercentual) || 70,
+      totalQuestoes: 10
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao consultar status da prova semanal.' });
+  }
 });
 /* === FIM PROVA_SEMANAL_E_10_QUESTOES_VARIAVEIS === */
