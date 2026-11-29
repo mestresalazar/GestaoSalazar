@@ -6764,7 +6764,9 @@ async function abrirModalVerificacao3h() {
                                 const intervaloObj = calcularIntervaloTurnoMembro(dataInicio, dataFim);
                                 const intervaloFormatado = intervaloObj ? intervaloObj.formatado : duracaoStr;
                                 const rankPos = t.posicaoRanking || posicaoGeral;
-                                const anteriorSemana = t.horasSemanaAnterioresFormatado || '00:00:00';
+                                const segsDurCard = Number(t.segundosTotais) || converterDuracaoParaSegundos(duracaoStr);
+                                const segsResCard = converterDuracaoParaSegundos(resultanteSemana);
+                                const anteriorSemana = t.horasSemanaAnterioresFormatado || (segsResCard >= segsDurCard ? converterSegundosParaDuracao(segsResCard - segsDurCard) : '00:00:00');
                                 const resultanteSemana = t.horasSemanaResultanteFormatado || t.totalAcumuladoFormatado || duracaoStr;
                                 const pausaFormat = t.ajustePausaFormatado || (intervaloObj && intervaloObj.segundos > converterDuracaoParaSegundos(duracaoStr) + 30 ? converterSegundosParaDuracao(intervaloObj.segundos - converterDuracaoParaSegundos(duracaoStr)) : null);
 
@@ -7482,6 +7484,37 @@ window.gerarProva10QuestoesVariaveis = async function (tituloProva, cargoAlvo, g
   setTimeout(verificarProvaSemanalAtivaMembro, 2000);
 })();
 /* === FIM PROVAS_10Q_E_SEMANAL_MEMBRO_FIX === */
+</script>
+
+<script>
+/* === LIBERAR_PROVA_GRAU_SEM_INDISPONIBILIDADE === */
+(function () {
+  // Garante que qualquer botão ou chamada de exame de grau abra o modal de 10 questões variáveis
+  window.abrirMenuGrausExame = window.abrirMenuGrausExame || async function (categoriaBase) {
+    const base = String(categoriaBase || "Sargento").trim();
+    if (typeof window.iniciarExameGrauEspecifico === "function") {
+      await window.iniciarExameGrauEspecifico(base);
+    }
+  };
+
+  // Remove mensagens visuais de indisponibilidade indevida ao promover para cargo com grau
+  const obs = new MutationObserver(() => {
+    document.querySelectorAll("button, span, div, p").forEach((el) => {
+      const txt = (el.textContent || "").trim();
+      if (/prova indispon[ií]vel|exame indispon[ií]vel|teste indispon[ií]vel/i.test(txt) && txt.length < 80) {
+        if (el.tagName === "BUTTON") {
+          el.disabled = false;
+          el.style.opacity = "1";
+          el.style.pointerEvents = "auto";
+          el.textContent = "📝 Realizar Exame (10 Questões)";
+          el.onclick = () => window.abrirModalProva && window.abrirModalProva();
+        }
+      }
+    });
+  });
+  obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+})();
+/* === FIM LIBERAR_PROVA_GRAU_SEM_INDISPONIBILIDADE === */
 </script>
 </body>
 </html>
