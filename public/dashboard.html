@@ -7345,5 +7345,143 @@ window.gerarProva10QuestoesVariaveis = async function (tituloProva, cargoAlvo, g
 };
 /* === FIM GERADOR_10_QUESTOES_VARIAVEIS_DASH === */
 </script>
+
+<script>
+/* === PROVAS_10Q_E_SEMANAL_MEMBRO_FIX === */
+(function () {
+  window._modoProvaSemanalAtiva = false;
+  window._questoesRenderizadas10 = [];
+  window._gabaritoRenderizado10 = {};
+
+  function renderizar10QuestoesNoContainer(questoes, tituloInfo, ehSemanal) {
+    const c = document.getElementById("conteudoPerguntasProva");
+    if (!c) return;
+    const lista = (Array.isArray(questoes) ? questoes : []).slice(0, 10);
+    window._questoesRenderizadas10 = lista;
+    const gab = {};
+    lista.forEach((q, idx) => {
+      const chave = q.chave || ("q" + (idx + 1));
+      gab[chave] = q.correta || "a";
+    });
+    window._gabaritoRenderizado10 = gab;
+
+    const regraExtra = ehSemanal
+      ? "Corte mínimo: <b>70%</b>; reprovação/inatividade gera regressão de 1 cargo."
+      : "Aprovação exige o mínimo exigido no exame.";
+    const bannerHtml = "<div style=\"background: rgba(56, 189, 248, 0.15); border: 1px solid #38bdf8; padding: 10px 14px; border-radius: 10px; margin-bottom: 16px; font-size: 12px; color: #7dd3fc;\">" +
+      "📋 <b>" + tituloInfo + " (10 Questões Variáveis):</b> Responda todas as 10 questões. " + regraExtra + "</div>";
+
+    const cardsHtml = lista.map((q, idx) => {
+      const num = idx + 1;
+      const nameCampo = q.chave || ("q" + num);
+      const ops = q.opcoes || { a: "Opção A", b: "Opção B", c: "Opção C" };
+      return "<div style=\"margin-bottom: 14px; background: rgba(15, 23, 42, 0.75); padding: 12px; border-radius: 8px; border-left: 3px solid #38bdf8;\">" +
+        "<label style=\"font-weight: 600; display: block; margin-bottom: 6px;\">" + num + ". " + q.pergunta + "</label>" +
+        "<label style=\"display: block; margin-bottom: 4px;\"><input type=\"radio\" name=\"" + nameCampo + "\" value=\"a\" required> A) " + ops.a + "</label>" +
+        "<label style=\"display: block; margin-bottom: 4px;\"><input type=\"radio\" name=\"" + nameCampo + "\" value=\"b\"> B) " + ops.b + "</label>" +
+        "<label style=\"display: block;\"><input type=\"radio\" name=\"" + nameCampo + "\" value=\"c\"> C) " + ops.c + "</label>" +
+        "</div>";
+    }).join("");
+
+    c.innerHTML = bannerHtml + cardsHtml;
+  }
+
+  const origAbrirModalProva = window.abrirModalProva;
+  window.abrirModalProva = async function () {
+    if (typeof origAbrirModalProva === "function") {
+      try { origAbrirModalProva.apply(this, arguments); } catch (_) {}
+    }
+    const modal = document.getElementById("modalProva");
+    if (modal) modal.style.display = "flex";
+    const tituloEl = document.getElementById("tituloModalProva");
+    const alvo = window._modoProvaSemanalAtiva ? "Prova Semanal" : (typeof cargoDestinoAtual !== "undefined" && cargoDestinoAtual ? cargoDestinoAtual : "Avaliação");
+    if (tituloEl) tituloEl.innerText = window._modoProvaSemanalAtiva ? "Avaliação Semanal Oficial" : ("Exame Oficial: " + alvo);
+    const questoes = typeof window.gerarProva10QuestoesVariaveis === "function"
+      ? await window.gerarProva10QuestoesVariaveis(alvo, alvo, alvo)
+      : [];
+    renderizar10QuestoesNoContainer(questoes, alvo, Boolean(window._modoProvaSemanalAtiva));
+  };
+
+  window.iniciarExameGrauEspecifico = async function (cargoGrau) {
+    window._modoProvaSemanalAtiva = false;
+    if (typeof cargoDestinoAtual !== "undefined") cargoDestinoAtual = cargoGrau;
+    window._cargoGrauAtual = cargoGrau;
+    await window.abrirModalProva();
+  };
+
+  window.abrirProvaSemanalMembro = async function () {
+    window._modoProvaSemanalAtiva = true;
+    if (typeof cargoDestinoAtual !== "undefined") cargoDestinoAtual = "Prova Semanal";
+    await window.abrirModalProva();
+  };
+
+  document.addEventListener("submit", async function (ev) {
+    const form = ev.target;
+    if (!form || !form.querySelector("#conteudoPerguntasProva")) return;
+    ev.preventDefault();
+    const respostas = {};
+    for (let i = 1; i <= 10; i++) {
+      const chave = "q" + i;
+      const marc = form.querySelector("input[name=\"" + chave + "\"]:checked");
+      if (marc) respostas[chave] = marc.value;
+    }
+    const nick = (typeof user !== "undefined" && user && user.nickname) || localStorage.getItem("nickname") || localStorage.getItem("membroNick") || "";
+    if (window._modoProvaSemanalAtiva) {
+      const r = await fetch("/api/membro/prova-semanal/submeter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nickname: nick, respostas, gabaritoCliente: window._gabaritoRenderizado10 })
+      });
+      const d = await r.json();
+      const modal = document.getElementById("modalProva");
+      if (modal) modal.style.display = "none";
+      window._modoProvaSemanalAtiva = false;
+      if (typeof mostrarModalCustomizado === "function") {
+        mostrarModalCustomizado(d.aprovado ? "Aprovado na Prova Semanal!" : "Resultado da Prova Semanal", d.message || "Avaliação enviada.");
+      }
+      return;
+    }
+    const alvo = window._cargoGrauAtual || (typeof cargoDestinoAtual !== "undefined" && cargoDestinoAtual) || "Patente";
+    const r = await fetch("/api/membro/provas/submeter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nickname: nick, cargoAlvo: alvo, respostas, gabaritoCliente: window._gabaritoRenderizado10 })
+    });
+    const d = await r.json().catch(() => ({}));
+    const modal = document.getElementById("modalProva");
+    if (modal) modal.style.display = "none";
+    window._cargoGrauAtual = null;
+    if (typeof mostrarModalCustomizado === "function") {
+      mostrarModalCustomizado(d.aprovado ? "Aprovado!" : "Resultado do Exame", d.message || "Exame enviado com sucesso.");
+    }
+  }, true);
+
+  async function verificarProvaSemanalAtivaMembro() {
+    try {
+      const nick = (typeof user !== "undefined" && user && user.nickname) || localStorage.getItem("nickname") || localStorage.getItem("membroNick") || "";
+      const r = await fetch("/api/membro/prova-semanal/status/" + encodeURIComponent(nick));
+      const d = await r.json();
+      let banner = document.getElementById("bannerProvaSemanalMembro");
+      if (d && d.success && d.ativa && !d.respondida) {
+        if (!banner) {
+          banner = document.createElement("div");
+          banner.id = "bannerProvaSemanalMembro";
+          banner.style.cssText = "position:fixed;bottom:16px;right:16px;z-index:9999;background:#0f172a;border:2px solid #f59e0b;color:#fde68a;padding:12px 16px;border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.5);max-width:340px;font-size:13px;";
+          banner.innerHTML = "<div style=\"font-weight:700;margin-bottom:6px;\">📢 Prova Semanal Disponível (10 Questões)</div>" +
+            "<div style=\"font-size:11px;color:#fcd34d;margin-bottom:8px;\">Corte: 70%. Reprovação ou não realização regride 1 cargo.</div>" +
+            "<button type=\"button\" onclick=\"window.abrirProvaSemanalMembro()\" style=\"background:#f59e0b;color:#0f172a;font-weight:700;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;\">Iniciar Prova Semanal</button>";
+          document.body.appendChild(banner);
+        }
+      } else if (banner) {
+        banner.remove();
+      }
+    } catch (_) {}
+  }
+
+  setInterval(verificarProvaSemanalAtivaMembro, 15000);
+  setTimeout(verificarProvaSemanalAtivaMembro, 2000);
+})();
+/* === FIM PROVAS_10Q_E_SEMANAL_MEMBRO_FIX === */
+</script>
 </body>
 </html>

@@ -3832,5 +3832,32 @@ async function carregarStatusCoroneisAdm() {
   sincronizarHorasAdminComSubpatentes();
 })();
 </script>
+
+<script>
+/* === FIX_PROVA_SEMANAL_CARGO_ADMIN === */
+(function () {
+  const origEnviar = window.enviarProvaSemanalTodosAdmin;
+  window.enviarProvaSemanalTodosAdmin = async function (cargoAlvo) {
+    try {
+      const selCargo = document.getElementById("selectCargoProvaSemanal") || document.querySelector("select[id*=\"Cargo\"][id*=\"Prova\"], select[id*=\"prova\"][id*=\"cargo\"]");
+      const cargo = cargoAlvo || (selCargo ? selCargo.value : "") || "";
+      const resp = await fetch("/api/admin/prova-semanal/enviar", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cargo: cargo, corte: 70, regressao: true })
+      });
+      const data = await resp.json();
+      if (typeof mostrarModalCustomizado === "function") {
+        mostrarModalCustomizado(data.success ? "Prova Semanal Enviada" : "Erro", data.message || "Falha ao enviar prova semanal.");
+      }
+      return data;
+    } catch (e) {
+      if (typeof origEnviar === "function") return origEnviar.apply(this, arguments);
+      if (typeof mostrarModalCustomizado === "function") mostrarModalCustomizado("Erro", "Falha de conexão ao enviar prova semanal.");
+    }
+  };
+})();
+/* === FIM FIX_PROVA_SEMANAL_CARGO_ADMIN === */
+</script>
 </body>
 </html>

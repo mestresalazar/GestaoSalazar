@@ -7716,4 +7716,20 @@ app.post('/api/membro/prova-semanal/submeter', async (req, res) => {
     return res.status(500).json({ success: false, message: 'Erro ao submeter prova semanal: ' + err.message });
   }
 });
+
+app.get('/api/membro/prova-semanal/status/:nickname', async (req, res) => {
+  try {
+    const nickKey = String(req.params.nickname || "").trim().toLowerCase();
+    const part = (estadoProvaSemanalAtiva && estadoProvaSemanalAtiva.participantes && estadoProvaSemanalAtiva.participantes[nickKey]) || null;
+    return res.json({
+      success: true,
+      ativa: Boolean(estadoProvaSemanalAtiva && estadoProvaSemanalAtiva.ativa),
+      respondida: Boolean(part && part.respondida),
+      cortePercentual: (estadoProvaSemanalAtiva && estadoProvaSemanalAtiva.cortePercentual) || 70,
+      totalQuestoes: 10
+    });
+  } catch (err) {
+    return res.status(500).json({ success: false, message: 'Erro ao consultar status da prova semanal.' });
+  }
+});
 /* === FIM PROVA_SEMANAL_E_10_QUESTOES_VARIAVEIS === */
