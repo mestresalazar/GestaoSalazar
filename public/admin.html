@@ -3378,15 +3378,12 @@ if (emVerifTurno) {
             const modal = document.getElementById('customModal');
             document.getElementById('modalCustomTitle').innerText = 'Promover / Alterar Cargo';
             
-            let cargosDisponiveis = ['Privado', 'Soldado', 'Sargento', 'Tenente', 'Major', 'Coronel'];
-            if ((user.nickname || '').toLowerCase().trim() === 'mestre') {
-                cargosDisponiveis = ['Privado', 'Soldado', 'Sargento', 'Tenente', 'Major', 'Coronel', 'Coronel All'];
-            }
-
+            const cargosDisponiveis = ["Privado","Soldado","3º Soldado","2º Soldado","1º Soldado","Sargento","3º Sargento","2º Sargento","1º Sargento","Tenente","3º Tenente","2º Tenente","1º Tenente","Major","3º Major","2º Major","1º Major","Coronel","3º Coronel","2º Coronel","1º Coronel","Coronel All","General"];
             let optionsHtml = '';
             cargosDisponiveis.forEach(c => {
                 const selected = (c === cargoAtual) ? 'selected' : '';
                 optionsHtml += `<option value="${c}" ${selected}>${c}</option>`;
+            });
             });
 
             document.getElementById('modalCustomMessage').innerHTML = `
