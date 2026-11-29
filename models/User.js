@@ -13,6 +13,8 @@ const UserSchema = new mongoose.Schema({
     fotoComprovanteAtiva: { type: String, default: '' },
     pushSubscription: { type: Object, default: null },
     cooldownProvaAte: { type: Date, default: null },
+    provaSemanalAtiva: { type: Object, default: null },
+    historicoProvasSemanais: { type: Array, default: [] },
     
     // Campo do WhatsApp do operacional
     whatsapp: { type: String, default: '' },

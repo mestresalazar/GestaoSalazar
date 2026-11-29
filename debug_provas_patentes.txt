@@ -1,0 +1,1359 @@
+=== server.js (387..401) ===
+387: // --- ROTINA ATÔMICA DE PURGA PARA ELIMINAR O LIMITE DE 16MB DO MONGODB (CODE 10334) ---
+388: async function limparDocumentoUsuarioSobrecarga(userId) {
+389:     try {
+390:         const usuario = await User.findById(userId, 'historicoTurnos historicoMissoes caixaEntrada comprovantesTurnoAtivo').lean();
+391:         if (!usuario) return;
+392: 
+393:         const updateSet = {};
+394: 
+395:         // 1. Poda notificações antigas
+396:         if (Array.isArray(usuario.caixaEntrada) && usuario.caixaEntrada.length > 20) {
+397:             updateSet.caixaEntrada = usuario.caixaEntrada.slice(-20);
+398:         }
+399: 
+400:         // 2. Remove base64 pesados de turnos antigos (mantém imagem apenas nos 4 mais recentes)
+401:         if (Array.isArray(usuario.historicoTurnos) && usuario.historicoTurnos.length > 0) {
+=== server.js (405..419) ===
+405:                     data: t.data || new Date(),
+406:                     duracao: t.duracao || '00:00:00',
+407:                     manual: !!t.manual,
+408:                     fotoComprovante: (ehMuitoRecente && t.fotoComprovante && t.fotoComprovante.length < 200000) ? t.fotoComprovante : (t.fotoComprovante ? 'Comprovante arquivado' : ''),
+409:                     comprovantesVerificacao: (ehMuitoRecente && Array.isArray(t.comprovantesVerificacao)) ? t.comprovantesVerificacao.slice(-3) : []
+410:                 };
+411:             });
+412:         }
+413: 
+414:         // 3. Remove base64 pesados de missões antigas
+415:         if (Array.isArray(usuario.historicoMissoes) && usuario.historicoMissoes.length > 0) {
+416:             updateSet.historicoMissoes = usuario.historicoMissoes.slice(-15).map((m, idx, arr) => {
+417:                 const ehRecente = idx >= arr.length - 3;
+418:                 return {
+419:                     data: m.data || new Date(),
+=== server.js (406..420) ===
+406:                     duracao: t.duracao || '00:00:00',
+407:                     manual: !!t.manual,
+408:                     fotoComprovante: (ehMuitoRecente && t.fotoComprovante && t.fotoComprovante.length < 200000) ? t.fotoComprovante : (t.fotoComprovante ? 'Comprovante arquivado' : ''),
+409:                     comprovantesVerificacao: (ehMuitoRecente && Array.isArray(t.comprovantesVerificacao)) ? t.comprovantesVerificacao.slice(-3) : []
+410:                 };
+411:             });
+412:         }
+413: 
+414:         // 3. Remove base64 pesados de missões antigas
+415:         if (Array.isArray(usuario.historicoMissoes) && usuario.historicoMissoes.length > 0) {
+416:             updateSet.historicoMissoes = usuario.historicoMissoes.slice(-15).map((m, idx, arr) => {
+417:                 const ehRecente = idx >= arr.length - 3;
+418:                 return {
+419:                     data: m.data || new Date(),
+420:                     ciclo: m.ciclo || 'Atual',
+=== server.js (419..433) ===
+419:                     data: m.data || new Date(),
+420:                     ciclo: m.ciclo || 'Atual',
+421:                     motivo: m.motivo || 'Missão',
+422:                     comprovante: (ehRecente && m.comprovante && m.comprovante.length < 200000) ? m.comprovante : (m.comprovante ? 'Comprovante arquivado' : '')
+423:                 };
+424:             });
+425:         }
+426: 
+427:         if (Array.isArray(usuario.comprovantesTurnoAtivo) && usuario.comprovantesTurnoAtivo.length > 6) {
+428:             updateSet.comprovantesTurnoAtivo = usuario.comprovantesTurnoAtivo.slice(-6);
+429:         }
+430: 
+431:         await User.updateOne({ _id: userId }, { $set: updateSet });
+432:     } catch (errLimpeza) {
+433:         console.error("Aviso ao executar purga atômica:", errLimpeza.message);
+=== server.js (424..438) ===
+424:             });
+425:         }
+426: 
+427:         if (Array.isArray(usuario.comprovantesTurnoAtivo) && usuario.comprovantesTurnoAtivo.length > 6) {
+428:             updateSet.comprovantesTurnoAtivo = usuario.comprovantesTurnoAtivo.slice(-6);
+429:         }
+430: 
+431:         await User.updateOne({ _id: userId }, { $set: updateSet });
+432:     } catch (errLimpeza) {
+433:         console.error("Aviso ao executar purga atômica:", errLimpeza.message);
+434:         try {
+435:             await User.updateOne(
+436:                 { _id: userId },
+437:                 {
+438:                     $set: {
+=== server.js (425..439) ===
+425:         }
+426: 
+427:         if (Array.isArray(usuario.comprovantesTurnoAtivo) && usuario.comprovantesTurnoAtivo.length > 6) {
+428:             updateSet.comprovantesTurnoAtivo = usuario.comprovantesTurnoAtivo.slice(-6);
+429:         }
+430: 
+431:         await User.updateOne({ _id: userId }, { $set: updateSet });
+432:     } catch (errLimpeza) {
+433:         console.error("Aviso ao executar purga atômica:", errLimpeza.message);
+434:         try {
+435:             await User.updateOne(
+436:                 { _id: userId },
+437:                 {
+438:                     $set: {
+439:                         fotoComprovanteAtiva: '',
+=== server.js (436..450) ===
+436:                 { _id: userId },
+437:                 {
+438:                     $set: {
+439:                         fotoComprovanteAtiva: '',
+440:                         caixaEntrada: [],
+441:                         comprovantesTurnoAtivo: []
+442:                     }
+443:                 }
+444:             );
+445:         } catch (e) {}
+446:     }
+447: }
+448: 
+449: // --- SISTEMA UNIFICADO DE NOTIFICAÇÃO INDIVIDUAL COM ESCOPO ESTRITO ---
+450: async function enviarNotificacaoMembro(membroIdOuNick, { titulo, mensagem, tag, url }) {
+=== server.js (438..452) ===
+438:                     $set: {
+439:                         fotoComprovanteAtiva: '',
+440:                         caixaEntrada: [],
+441:                         comprovantesTurnoAtivo: []
+442:                     }
+443:                 }
+444:             );
+445:         } catch (e) {}
+446:     }
+447: }
+448: 
+449: // --- SISTEMA UNIFICADO DE NOTIFICAÇÃO INDIVIDUAL COM ESCOPO ESTRITO ---
+450: async function enviarNotificacaoMembro(membroIdOuNick, { titulo, mensagem, tag, url }) {
+451:     try {
+452:         let query = { _id: membroIdOuNick };
+=== server.js (828..842) ===
+828:         const { id } = req.params;
+829:         const { novoStatus, adminNickname, respostaComando } = req.body;
+830: 
+831:         if (!['pendente', 'aprovada', 'arquivada'].includes(novoStatus)) {
+832:             return res.status(400).json({ success: false, message: 'Status inválido.' });
+833:         }
+834: 
+835:         const justificativa = await Justificativa.findById(id);
+836:         if (!justificativa) {
+837:             return res.status(404).json({ success: false, message: 'Justificativa não encontrada.' });
+838:         }
+839: 
+840:         justificativa.status = novoStatus;
+841:         justificativa.analisadoPor = adminNickname || 'Comando';
+842:         justificativa.dataAnalise = new Date();
+=== server.js (876..890) ===
+876:     return c.includes('coronel') || c.includes('general') || c.includes('coronel-al') || c.includes('coronel all');
+877: }
+878: 
+879: // 1. Obter estado atual das 3 vagas e plantões de Coronel (à prova de falhas)
+880: app.get('/api/coronel/status', async (req, res) => {
+881:     try {
+882:         if (mongoose.connection.readyState !== 1) {
+883:             return res.json({
+884:                 success: true,
+885:                 vagas: { 1: null, 2: null, 3: null },
+886:                 totalAtivos: 0
+887:             });
+888:         }
+889: 
+890:         const agora = new Date();
+=== server.js (1632..1646) ===
+1632: }
+1633: 
+1634: function jaConfirmouCicloHora(membro, cicloHora) {
+1635:     if (!membro || !Array.isArray(membro.comprovantesTurnoAtivo)) return false;
+1636:     return membro.comprovantesTurnoAtivo.some(c => {
+1637:         const tipo = String(c && c.tipo ? c.tipo : '');
+1638:         return tipo.includes(`Ciclo ${cicloHora}h`) || tipo.includes('Verificação 1 Hora');
+1639:     });
+1640: }
+1641: 
+1642: async function verificarFechamentoAutomaticoTurnos() {
+1643:     try {
+1644:         if (mongoose.connection.readyState !== 1) return;
+1645:         const comp = obterComponentesBrasilia(new Date());
+1646:         const agoraMs = Date.now();
+=== server.js (1633..1647) ===
+1633: 
+1634: function jaConfirmouCicloHora(membro, cicloHora) {
+1635:     if (!membro || !Array.isArray(membro.comprovantesTurnoAtivo)) return false;
+1636:     return membro.comprovantesTurnoAtivo.some(c => {
+1637:         const tipo = String(c && c.tipo ? c.tipo : '');
+1638:         return tipo.includes(`Ciclo ${cicloHora}h`) || tipo.includes('Verificação 1 Hora');
+1639:     });
+1640: }
+1641: 
+1642: async function verificarFechamentoAutomaticoTurnos() {
+1643:     try {
+1644:         if (mongoose.connection.readyState !== 1) return;
+1645:         const comp = obterComponentesBrasilia(new Date());
+1646:         const agoraMs = Date.now();
+1647:         const LIMITE_1H_SEGUNDOS = 3600; // 1 hora
+=== server.js (1650..1664) ===
+1650:         // 1. MONITORAMENTO A CADA 1 HORA: AVISO PRÉVIO DE 10 MIN, VERIFICAÇÃO IMEDIATA E PAUSA SE NÃO CONFIRMADO
+1651:         const operacionaisEmPlantao = await User.find(
+1652:             { $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
+1653:             'nickname cargo estadoTurno segundosAcumulados inicioPlantao comprovantesTurnoAtivo'
+1654:         );
+1655: 
+1656:         for (const membro of operacionaisEmPlantao) {
+1657:             let segundosTotais = Number(membro.segundosAcumulados || 0);
+1658:             if (membro.estadoTurno === 'ativo' && membro.inicioPlantao) {
+1659:                 const decorrido = calcularSegundosValidosNoHorario(membro.inicioPlantao, agoraMs);
+1660:                 if (decorrido > 0) segundosTotais += decorrido;
+1661:             }
+1662: 
+1663:             const cicloAtual = obterCicloHoraAtual(segundosTotais);
+1664:             const limiteCicloSeg = cicloAtual * LIMITE_1H_SEGUNDOS;
+=== server.js (1731..1745) ===
+1731:         if (comp.hora === 2 && comp.minuto >= 5 && comp.minuto <= 7) {
+1732:             const membrosEmPlantao = await User.find(
+1733:                 { $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
+1734:                 'nickname cargo estadoTurno segundosAcumulados inicioPlantao fotoComprovanteAtiva comprovantesTurnoAtivo'
+1735:             );
+1736: 
+1737:             for (const membro of membrosEmPlantao) {
+1738:                 let segundosTotais = Number(membro.segundosAcumulados || 0);
+1739:                 if (membro.estadoTurno === 'ativo' && membro.inicioPlantao) {
+1740:                     const decorridoValido = calcularSegundosValidosNoHorario(membro.inicioPlantao, Date.now());
+1741:                     if (decorridoValido > 0) segundosTotais += decorridoValido;
+1742:                 }
+1743: 
+1744:                 const refInicio = membro.inicioPlantao ? new Date(membro.inicioPlantao).getTime() : (Date.now() - (60 * 60 * 1000));
+1745:                 const limite02hMs = obterTimestampLimite02hBrasilia(refInicio);
+=== server.js (1747..1761) ===
+1747: 
+1748:                 if (segundosTotais >= 5) {
+1749:                     const duracaoFormatada = converterSegundosParaDuracao(segundosTotais);
+1750:                     const comprovanteFinal = membro.fotoComprovanteAtiva || 'Fechamento Automático (Limite 02:00)';
+1751:                     const comprovantesLista = Array.isArray(membro.comprovantesTurnoAtivo) ? membro.comprovantesTurnoAtivo : [];
+1752:                     const resumoRank = await obterPosicaoEResumoRanking(membro.nickname);
+1753: 
+1754:                     const novoTurno = {
+1755:                         data: new Date(limite02hMs),
+1756:                         inicioEm: membro.inicioPlantao || new Date(limite02hMs - (segundosTotais * 1000)),
+1757:                         fimEm: new Date(limite02hMs),
+1758:                         duracao: duracaoFormatada,
+1759:                         segundosTotais: segundosTotais,
+1760:                         posicaoRanking: resumoRank.posicao,
+1761:                         totalAcumuladoFormatado: resumoRank.totalFormatado,
+=== server.js (1748..1762) ===
+1748:                 if (segundosTotais >= 5) {
+1749:                     const duracaoFormatada = converterSegundosParaDuracao(segundosTotais);
+1750:                     const comprovanteFinal = membro.fotoComprovanteAtiva || 'Fechamento Automático (Limite 02:00)';
+1751:                     const comprovantesLista = Array.isArray(membro.comprovantesTurnoAtivo) ? membro.comprovantesTurnoAtivo : [];
+1752:                     const resumoRank = await obterPosicaoEResumoRanking(membro.nickname);
+1753: 
+1754:                     const novoTurno = {
+1755:                         data: new Date(limite02hMs),
+1756:                         inicioEm: membro.inicioPlantao || new Date(limite02hMs - (segundosTotais * 1000)),
+1757:                         fimEm: new Date(limite02hMs),
+1758:                         duracao: duracaoFormatada,
+1759:                         segundosTotais: segundosTotais,
+1760:                         posicaoRanking: resumoRank.posicao,
+1761:                         totalAcumuladoFormatado: resumoRank.totalFormatado,
+1762:                         motivoEncerramento: 'Fechamento Automático às 02:05 (Limite 02:00 Brasília)',
+=== server.js (1760..1774) ===
+1760:                         posicaoRanking: resumoRank.posicao,
+1761:                         totalAcumuladoFormatado: resumoRank.totalFormatado,
+1762:                         motivoEncerramento: 'Fechamento Automático às 02:05 (Limite 02:00 Brasília)',
+1763:                         fotoComprovante: comprovanteFinal,
+1764:                         comprovantesVerificacao: comprovantesLista
+1765:                     };
+1766: 
+1767:                     await User.updateOne(
+1768:                         { _id: membro._id },
+1769:                         {
+1770:                             $push: {
+1771:                                 historicoTurnos: { $each: [novoTurno], $slice: -60 },
+1772:                                 caixaEntrada: {
+1773:                                     $each: [{
+1774:                                         titulo: '⏱️ Turno Finalizado Automaticamente',
+=== server.js (1761..1775) ===
+1761:                         totalAcumuladoFormatado: resumoRank.totalFormatado,
+1762:                         motivoEncerramento: 'Fechamento Automático às 02:05 (Limite 02:00 Brasília)',
+1763:                         fotoComprovante: comprovanteFinal,
+1764:                         comprovantesVerificacao: comprovantesLista
+1765:                     };
+1766: 
+1767:                     await User.updateOne(
+1768:                         { _id: membro._id },
+1769:                         {
+1770:                             $push: {
+1771:                                 historicoTurnos: { $each: [novoTurno], $slice: -60 },
+1772:                                 caixaEntrada: {
+1773:                                     $each: [{
+1774:                                         titulo: '⏱️ Turno Finalizado Automaticamente',
+1775:                                         mensagem: `O teu plantão foi encerrado e consolidado automaticamente pelo sistema às 02:05 (limite regulamentar 02:00 horário de Brasília). Duração computada: <b>${duracaoFormatada}</b>.`,
+=== server.js (1783..1797) ===
+1783:                                 estadoTurno: 'parado',
+1784:                                 inicioPlantao: null,
+1785:                                 segundosAcumulados: 0,
+1786:                                 fotoComprovanteAtiva: '',
+1787:                                 comprovantesTurnoAtivo: []
+1788:                             }
+1789:                         }
+1790:                     );
+1791: 
+1792:                     const pontoExistente = await BatePonto.findOne({ usuario: membro._id, data: dataCiclo, etapa: 3 });
+1793:                     let segundosFinaisPonto = segundosTotais;
+1794:                     if (pontoExistente && pontoExistente.segundosTotais && !pontoExistente.emAndamento) {
+1795:                         segundosFinaisPonto += pontoExistente.segundosTotais;
+1796:                     }
+1797:                     const duracaoPonto = converterSegundosParaDuracao(segundosFinaisPonto);
+=== server.js (1784..1798) ===
+1784:                                 inicioPlantao: null,
+1785:                                 segundosAcumulados: 0,
+1786:                                 fotoComprovanteAtiva: '',
+1787:                                 comprovantesTurnoAtivo: []
+1788:                             }
+1789:                         }
+1790:                     );
+1791: 
+1792:                     const pontoExistente = await BatePonto.findOne({ usuario: membro._id, data: dataCiclo, etapa: 3 });
+1793:                     let segundosFinaisPonto = segundosTotais;
+1794:                     if (pontoExistente && pontoExistente.segundosTotais && !pontoExistente.emAndamento) {
+1795:                         segundosFinaisPonto += pontoExistente.segundosTotais;
+1796:                     }
+1797:                     const duracaoPonto = converterSegundosParaDuracao(segundosFinaisPonto);
+1798: 
+=== server.js (1804..1818) ===
+1804:                                 status: 'presente',
+1805:                                 duracao: duracaoPonto,
+1806:                                 segundosTotais: segundosFinaisPonto,
+1807:                                 fotoComprovante: comprovanteFinal,
+1808:                                 emAndamento: false,
+1809:                                 dataRegistro: new Date()
+1810:                             }
+1811:                         },
+1812:                         { upsert: true, returnDocument: 'after' }
+1813:                     );
+1814: 
+1815:                     io.emit('atualizar_estado_turno_usuario', {
+1816:                         nickname: membro.nickname.toLowerCase(),
+1817:                         estadoTurno: 'parado',
+1818:                         motivo: 'fechamento_0205',
+=== server.js (1828..1842) ===
+1828:                                 estadoTurno: 'parado',
+1829:                                 inicioPlantao: null,
+1830:                                 segundosAcumulados: 0,
+1831:                                 fotoComprovanteAtiva: ''
+1832:                             }
+1833:                         }
+1834:                     );
+1835:                     io.emit('atualizar_estado_turno_usuario', {
+1836:                         nickname: membro.nickname.toLowerCase(),
+1837:                         estadoTurno: 'parado',
+1838:                         motivo: 'descartado_curto'
+1839:                     });
+1840:                 }
+1841:             }
+1842:             if (membrosEmPlantao.length > 0) {
+=== server.js (1971..1985) ===
+1971:             return res.status(400).json({ success: false, message: 'Senha incorreta.' });
+1972:         }
+1973:         if (user.status === 'pendente') {
+1974:             return res.status(403).json({ success: false, message: 'A sua conta aguarda aprovação do Comando para ter acesso ao site.' });
+1975:         }
+1976: 
+1977:         // Evita gravar entradas duplicadas de login para o mesmo usuário em intervalo menor que 10 segundos
+1978:         const nickChave = user.nickname.toLowerCase().trim();
+1979:         const agoraMs = Date.now();
+1980:         const ultimoLogin = ultimosLoginsRegistrados.get(nickChave);
+1981: 
+1982:         if (!ultimoLogin || (agoraMs - ultimoLogin) > 10000) {
+1983:             ultimosLoginsRegistrados.set(nickChave, agoraMs);
+1984:             await registarLogAdmin(user.nickname, 'Login no Sistema', `Utilizador ${user.nickname} efetuou login.`);
+1985:         }
+=== server.js (2036..2050) ===
+2036:             cargo: novoUtilizador.cargo || 'Privado',
+2037:             status: novoUtilizador.status || 'pendente',
+2038:             emPlantao: false,
+2039:             ultimoPlantao: 'Aguardando aprovação'
+2040:         };
+2041: 
+2042:         // Notifica o General Mestre e Comando Superior (mural + push)
+2043:         const mestresEAdmins = await User.find({
+2044:             $or: [
+2045:                 { role: 'admin' },
+2046:                 { nickname: new RegExp('^mestre$', 'i') },
+=== models\BatePonto.js (19..31) ===
+19:   inicioEm: { type: Date },
+20:   fimEm: { type: Date },
+21:   motivoEncerramento: { type: String, default: 'Concluído' },
+22:   fotoComprovante: { type: String, default: '' },
+23:   emAndamento: { type: Boolean, default: false },
+24:   dataRegistro: { type: Date, default: Date.now }
+25: });
+26: 
+27: // Garante que o mesmo usuário não bata o ponto duas vezes na mesma etapa do mesmo dia
+28: BatePontoSchema.index({ usuario: 1, data: 1, etapa: 1 }, { unique: true });
+29: 
+30: module.exports = mongoose.model('BatePonto', BatePontoSchema);
+31: 
+=== models\Justificativa.js (8..21) ===
+8:   mensagem: { type: String, required: true },
+9:   status: {
+10:     type: String,
+11:     enum: ['pendente', 'aprovada', 'arquivada'],
+12:     default: 'pendente'
+13:   },
+14:   respostaComando: { type: String, default: '' },
+15:   analisadoPor: { type: String, default: '' },
+16:   dataCriacao: { type: Date, default: Date.now },
+17:   dataAnalise: { type: Date }
+18: });
+19: 
+20: module.exports = mongoose.model('Justificativa', JustificativaSchema);
+21: 
+=== models\User.js (10..24) ===
+10:     estadoTurno: { type: String, default: 'parado' },
+11:     inicioPlantao: { type: Date, default: null },
+12:     segundosAcumulados: { type: Number, default: 0 },
+13:     fotoComprovanteAtiva: { type: String, default: '' },
+14:     pushSubscription: { type: Object, default: null },
+15:     cooldownProvaAte: { type: Date, default: null },
+16:     
+17:     // Campo do WhatsApp do operacional
+18:     whatsapp: { type: String, default: '' },
+19: 
+20:     // Carteira e Missões
+21:     carteiraSaldo: { type: Number, default: 0 },
+22:     missoesDiarias: { type: Array, default: [] },
+23:     historicoMissoes: [
+24:         {
+=== models\User.js (12..26) ===
+12:     segundosAcumulados: { type: Number, default: 0 },
+13:     fotoComprovanteAtiva: { type: String, default: '' },
+14:     pushSubscription: { type: Object, default: null },
+15:     cooldownProvaAte: { type: Date, default: null },
+16:     
+17:     // Campo do WhatsApp do operacional
+18:     whatsapp: { type: String, default: '' },
+19: 
+20:     // Carteira e Missões
+21:     carteiraSaldo: { type: Number, default: 0 },
+22:     missoesDiarias: { type: Array, default: [] },
+23:     historicoMissoes: [
+24:         {
+25:             data: { type: Date, default: Date.now },
+26:             ciclo: { type: String },
+=== models\User.js (25..39) ===
+25:             data: { type: Date, default: Date.now },
+26:             ciclo: { type: String },
+27:             motivo: { type: String },
+28:             comprovante: { type: String }
+29:         }
+30:     ],
+31: 
+32:     // Históricos Gerais
+33:     historicoTurnos: [
+34:         {
+35:             data: { type: Date, default: Date.now },
+36:             duracao: { type: String },
+37:             fotoComprovante: { type: String }
+38:         }
+39:     ],
+=== models\User.js (34..48) ===
+34:         {
+35:             data: { type: Date, default: Date.now },
+36:             duracao: { type: String },
+37:             fotoComprovante: { type: String }
+38:         }
+39:     ],
+40:     historicoPromocoes: [
+41:         {
+42:             novoCargo: { type: String },
+43:             cargoAnterior: { type: String },
+44:             data: { type: Date, default: Date.now }
+45:         }
+46:     ],
+47:     historicoSorteios: { type: Array, default: [] },
+48:     caixaEntrada: [
+=== routes\adminRoutes.js (19..33) ===
+19:             if (!emTurno) return false;
+20:             const segs = Number(obj.segundosAcumulados || 0);
+21:             const ciclo = Math.max(1, Math.floor(segs / 3600) + 1);
+22:             const confirmou = Array.isArray(obj.comprovantesTurnoAtivo) && obj.comprovantesTurnoAtivo.some(c => String((c && c.tipo) || '').includes(`Ciclo ${ciclo}h`));
+23:             return (obj.estadoTurno === 'pausado' && !confirmou) || (segs >= ((ciclo - 1) * 3600 + 3000) && !confirmou);
+24:         })()
+25:       };
+26:     });
+27: 
+28:     res.json({ success: true, membros: membrosFormatados });
+29:   } catch (error) {
+30:     console.error('Erro ao buscar membros:', error);
+31:     res.status(500).json({ success: false, message: 'Erro ao carregar efetivo.' });
+32:   }
+33: });
+=== routes\adminRoutes.js (322..336) ===
+322:     }
+323:     membro.historicoTurnos = [];
+324:     await membro.save();
+325:     res.json({ success: true, message: 'Histórico de turnos e comprovantes resetados com sucesso!' });
+326:   } catch (error) {
+327:     console.error('Erro ao resetar turnos:', error);
+328:     res.status(500).json({ success: false, message: 'Erro ao resetar histórico de turnos.' });
+329:   }
+330: });
+331: 
+332: router.delete('/membro/:id', async (req, res) => {
+333:   try {
+334:     const removido = await User.findByIdAndDelete(req.params.id);
+335:     if (!removido) {
+336:       return res.status(404).json({ success: false, message: 'Membro não encontrado para exclusão.' });
+=== routes\authRoutes.js (93..107) ===
+93: // Rota para registar e salvar o turno do membro (Alimenta o Ranking)
+94: router.post('/membro/turno', async (req, res) => {
+95:   try {
+96:     const { nickname, duracao, fotoComprovante } = req.body;
+97: 
+98:     if (!nickname || !duracao) {
+99:       return res.status(400).json({ success: false, message: 'Dados do turno incompletos.' });
+100:     }
+101: 
+102:     const membro = await User.findOne({ nickname });
+103:     if (!membro) {
+104:       return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+105:     }
+106: 
+107:     if (!membro.historicoTurnos) {
+=== routes\authRoutes.js (111..125) ===
+111:     membro.historicoTurnos.push({
+112:       data: new Date(),
+113:       duracao: duracao,
+114:       fotoComprovante: fotoComprovante || 'Anexo local'
+115:     });
+116: 
+117:     await membro.save();
+118: 
+119:     res.json({ success: true, message: 'Turno registado com sucesso no histórico!' });
+120:   } catch (error) {
+121:     console.error('ERRO AO SALVAR TURNO:', error);
+122:     res.status(500).json({ success: false, message: 'Erro ao salvar turno: ' + error.message });
+123:   }
+124: });
+125: 
+=== public\admin.html (214..228) ===
+214:             box-shadow: 0 0 15px rgba(239, 68, 68, 0.8), inset 0 0 8px rgba(239, 68, 68, 0.4) !important;
+215:             background: rgba(30, 41, 59, 0.95) !important;
+216:         }
+217:         .moldura-major {
+218:             border: 2.5px solid #f59e0b !important;
+219:             box-shadow: 0 0 14px rgba(245, 158, 11, 0.75), inset 0 0 6px rgba(245, 158, 11, 0.3) !important;
+220:             background: rgba(30, 41, 59, 0.95) !important;
+221:         }
+222:         .moldura-tenente {
+223:             border: 2px solid #fbbf24 !important;
+224:             box-shadow: 0 0 12px rgba(251, 191, 36, 0.6) !important;
+225:             background: rgba(30, 41, 59, 0.95) !important;
+226:         }
+227:         .moldura-sargento {
+228:             border: 2px solid #38bdf8 !important;
+=== public\admin.html (219..233) ===
+219:             box-shadow: 0 0 14px rgba(245, 158, 11, 0.75), inset 0 0 6px rgba(245, 158, 11, 0.3) !important;
+220:             background: rgba(30, 41, 59, 0.95) !important;
+221:         }
+222:         .moldura-tenente {
+223:             border: 2px solid #fbbf24 !important;
+224:             box-shadow: 0 0 12px rgba(251, 191, 36, 0.6) !important;
+225:             background: rgba(30, 41, 59, 0.95) !important;
+226:         }
+227:         .moldura-sargento {
+228:             border: 2px solid #38bdf8 !important;
+229:             box-shadow: 0 0 12px rgba(56, 189, 248, 0.6) !important;
+230:             background: rgba(30, 41, 59, 0.95) !important;
+231:         }
+232:         .moldura-soldado {
+233:             border: 2px solid #64748b !important;
+=== public\admin.html (224..238) ===
+224:             box-shadow: 0 0 12px rgba(251, 191, 36, 0.6) !important;
+225:             background: rgba(30, 41, 59, 0.95) !important;
+226:         }
+227:         .moldura-sargento {
+228:             border: 2px solid #38bdf8 !important;
+229:             box-shadow: 0 0 12px rgba(56, 189, 248, 0.6) !important;
+230:             background: rgba(30, 41, 59, 0.95) !important;
+231:         }
+232:         .moldura-soldado {
+233:             border: 2px solid #64748b !important;
+234:             box-shadow: 0 0 8px rgba(100, 116, 139, 0.5) !important;
+235:             background: rgba(30, 41, 59, 0.95) !important;
+236:         }
+237:         .moldura-privado {
+238:             border: 1.5px solid #475569 !important;
+=== public\admin.html (482..496) ===
+482:             display: inline-block;
+483:         }
+484:         .btn-action:hover { filter: brightness(1.1); transform: translateY(-1px); }
+485:         .btn-aprovar { background-color: rgba(22, 163, 74, 0.9); }
+486:         .btn-promover { background-color: rgba(2, 132, 199, 0.9); }
+487:         .btn-historico { background-color: rgba(99, 102, 241, 0.9); }
+488:         .btn-reset { background-color: rgba(234, 179, 8, 0.9); color: #000; }
+489:         .btn-demitir { background-color: rgba(220, 38, 38, 0.9); }
+490:         .btn-parar-turno { background-color: rgba(245, 158, 11, 0.9); color: #000; }
+491:         .btn-prints { background-color: rgba(234, 179, 8, 0.9); color: #000; }
+492:         .btn-perfil { background-color: rgba(147, 51, 234, 0.9); }
+493:         .btn-carteira { background-color: rgba(34, 197, 94, 0.9); color: #fff; }
+494: 
+495:         .status-dot-offline { display: inline-block; width: 8px; height: 8px; background: #64748b; border-radius: 50%; margin-right: 5px; }
+496:         .status-dot-online { display: inline-block; width: 8px; height: 8px; background: #22c55e; border-radius: 50%; margin-right: 5px; box-shadow: 0 0 6px #22c55e; }
+=== public\admin.html (483..497) ===
+483:         }
+484:         .btn-action:hover { filter: brightness(1.1); transform: translateY(-1px); }
+485:         .btn-aprovar { background-color: rgba(22, 163, 74, 0.9); }
+486:         .btn-promover { background-color: rgba(2, 132, 199, 0.9); }
+487:         .btn-historico { background-color: rgba(99, 102, 241, 0.9); }
+488:         .btn-reset { background-color: rgba(234, 179, 8, 0.9); color: #000; }
+489:         .btn-demitir { background-color: rgba(220, 38, 38, 0.9); }
+490:         .btn-parar-turno { background-color: rgba(245, 158, 11, 0.9); color: #000; }
+491:         .btn-prints { background-color: rgba(234, 179, 8, 0.9); color: #000; }
+492:         .btn-perfil { background-color: rgba(147, 51, 234, 0.9); }
+493:         .btn-carteira { background-color: rgba(34, 197, 94, 0.9); color: #fff; }
+494: 
+495:         .status-dot-offline { display: inline-block; width: 8px; height: 8px; background: #64748b; border-radius: 50%; margin-right: 5px; }
+496:         .status-dot-online { display: inline-block; width: 8px; height: 8px; background: #22c55e; border-radius: 50%; margin-right: 5px; box-shadow: 0 0 6px #22c55e; }
+497:         .status-dot-plantao, .status-dot-pendente { display: inline-block; width: 8px; height: 8px; background: #eab308; border-radius: 50%; margin-right: 5px; box-shadow: 0 0 6px #eab308; }
+=== public\admin.html (663..677) ===
+663:                     <span style="font-size: 20px;">📋</span>
+664:                     <b style="color: #fde047; font-size: 14px;">Nova Solicitação de Cadastro Recebida!</b>
+665:                 </div>
+666:                 <span style="background: rgba(234, 179, 8, 0.3); color: #fde047; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px;">AGUARDANDO APROVAÇÃO</span>
+667:             </div>
+668:             <p id="textoBannerNovoRegistroAdm" style="font-size: 13px; color: #cbd5e1; margin-bottom: 10px; line-height: 1.5;">
+669:                 Um novo operacional solicitou cadastro e aguarda sua aprovação para ingressar na tropa.
+670:             </p>
+671:             <button onclick="document.getElementById('inputBuscaMembro').value=''; filtrarTabelaEfetivo(); document.getElementById('bannerNovoRegistroPendenteAdm').style.display='none';" class="btn-action" style="margin: 0; padding: 9px 14px; font-size: 12px; font-weight: 800; background: linear-gradient(135deg, #eab308, #ca8a04); color: #000;">
+672:                 👀 Ver e Aprovar no Efetivo
+673:             </button>
+674:         </div>
+675: 
+676:         <div class="card">
+677:             <h3>👥 Gerenciamento de Efetivo e Membros</h3>
+=== public\admin.html (666..680) ===
+666:                 <span style="background: rgba(234, 179, 8, 0.3); color: #fde047; font-size: 11px; font-weight: 800; padding: 3px 8px; border-radius: 6px;">AGUARDANDO APROVAÇÃO</span>
+667:             </div>
+668:             <p id="textoBannerNovoRegistroAdm" style="font-size: 13px; color: #cbd5e1; margin-bottom: 10px; line-height: 1.5;">
+669:                 Um novo operacional solicitou cadastro e aguarda sua aprovação para ingressar na tropa.
+670:             </p>
+671:             <button onclick="document.getElementById('inputBuscaMembro').value=''; filtrarTabelaEfetivo(); document.getElementById('bannerNovoRegistroPendenteAdm').style.display='none';" class="btn-action" style="margin: 0; padding: 9px 14px; font-size: 12px; font-weight: 800; background: linear-gradient(135deg, #eab308, #ca8a04); color: #000;">
+672:                 👀 Ver e Aprovar no Efetivo
+673:             </button>
+674:         </div>
+675: 
+676:         <div class="card">
+677:             <h3>👥 Gerenciamento de Efetivo e Membros</h3>
+678:             <p style="color: #e2e8f0; margin-bottom: 14px; font-size: 13px;">Clique no <b>nickname</b> do operacional para abrir as opções de comando. (Ordenação: Plantão ➔ Online ➔ Offline)</p>
+679:             
+680:             <div style="margin-bottom: 14px;">
+=== public\admin.html (669..683) ===
+669:                 Um novo operacional solicitou cadastro e aguarda sua aprovação para ingressar na tropa.
+670:             </p>
+671:             <button onclick="document.getElementById('inputBuscaMembro').value=''; filtrarTabelaEfetivo(); document.getElementById('bannerNovoRegistroPendenteAdm').style.display='none';" class="btn-action" style="margin: 0; padding: 9px 14px; font-size: 12px; font-weight: 800; background: linear-gradient(135deg, #eab308, #ca8a04); color: #000;">
+672:                 👀 Ver e Aprovar no Efetivo
+673:             </button>
+674:         </div>
+675: 
+676:         <div class="card">
+677:             <h3>👥 Gerenciamento de Efetivo e Membros</h3>
+678:             <p style="color: #e2e8f0; margin-bottom: 14px; font-size: 13px;">Clique no <b>nickname</b> do operacional para abrir as opções de comando. (Ordenação: Plantão ➔ Online ➔ Offline)</p>
+679:             
+680:             <div style="margin-bottom: 14px;">
+681:                 <input type="text" id="inputBuscaMembro" placeholder="🔍 Pesquisar operacional por nickname..." oninput="filtrarTabelaEfetivo()" class="search-input-box" style="margin-bottom: 0;">
+682:             </div>
+683: 
+=== public\admin.html (808..822) ===
+808:                     </div>
+809:                 </div>
+810: 
+811:                 <!-- CONFIGURAR HORAS EXIGIDAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) -->
+812:                 <div class="card" style="border: 2px dashed #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.05), rgba(15, 23, 42, 0.85));">
+813:                     <h3 style="color: #c084fc; border-color: rgba(168, 85, 247, 0.3);">🎓 Horas Exigidas para Exames de Patente</h3>
+814:                     <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Defina o total de horas de plantão necessárias para desbloquear os exames oficiais:</p>
+815:                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px;">
+816:                         <div>
+817:                             <label style="font-size: 11px; color: #38bdf8; font-weight: bold; display: block; margin-bottom: 4px;">Sargento (Horas)</label>
+818:                             <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+=== public\admin.html (810..824) ===
+810: 
+811:                 <!-- CONFIGURAR HORAS EXIGIDAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) -->
+812:                 <div class="card" style="border: 2px dashed #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.05), rgba(15, 23, 42, 0.85));">
+813:                     <h3 style="color: #c084fc; border-color: rgba(168, 85, 247, 0.3);">🎓 Horas Exigidas para Exames de Patente</h3>
+814:                     <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Defina o total de horas de plantão necessárias para desbloquear os exames oficiais:</p>
+815:                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px;">
+816:                         <div>
+817:                             <label style="font-size: 11px; color: #38bdf8; font-weight: bold; display: block; margin-bottom: 4px;">Sargento (Horas)</label>
+818:                             <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+=== public\admin.html (811..825) ===
+811:                 <!-- CONFIGURAR HORAS EXIGIDAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) -->
+812:                 <div class="card" style="border: 2px dashed #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.05), rgba(15, 23, 42, 0.85));">
+813:                     <h3 style="color: #c084fc; border-color: rgba(168, 85, 247, 0.3);">🎓 Horas Exigidas para Exames de Patente</h3>
+814:                     <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Defina o total de horas de plantão necessárias para desbloquear os exames oficiais:</p>
+815:                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px;">
+816:                         <div>
+817:                             <label style="font-size: 11px; color: #38bdf8; font-weight: bold; display: block; margin-bottom: 4px;">Sargento (Horas)</label>
+818:                             <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+=== public\admin.html (814..828) ===
+814:                     <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Defina o total de horas de plantão necessárias para desbloquear os exames oficiais:</p>
+815:                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px;">
+816:                         <div>
+817:                             <label style="font-size: 11px; color: #38bdf8; font-weight: bold; display: block; margin-bottom: 4px;">Sargento (Horas)</label>
+818:                             <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+826:                             <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
+827:                         </div>
+828:                         <div>
+=== public\admin.html (815..829) ===
+815:                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px;">
+816:                         <div>
+817:                             <label style="font-size: 11px; color: #38bdf8; font-weight: bold; display: block; margin-bottom: 4px;">Sargento (Horas)</label>
+818:                             <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+826:                             <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
+827:                         </div>
+828:                         <div>
+829:                             <label style="font-size: 11px; color: #ef4444; font-weight: bold; display: block; margin-bottom: 4px;">👑 Coronel (Horas)</label>
+=== public\admin.html (818..832) ===
+818:                             <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+826:                             <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
+827:                         </div>
+828:                         <div>
+829:                             <label style="font-size: 11px; color: #ef4444; font-weight: bold; display: block; margin-bottom: 4px;">👑 Coronel (Horas)</label>
+830:                             <input type="number" id="inputHorasCoronel" placeholder="100" min="1" class="search-input-box" style="margin-bottom: 0;">
+831:                         </div>
+832:                     </div>
+=== public\admin.html (819..833) ===
+819:                         </div>
+820:                         <div>
+821:                             <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+826:                             <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
+827:                         </div>
+828:                         <div>
+829:                             <label style="font-size: 11px; color: #ef4444; font-weight: bold; display: block; margin-bottom: 4px;">👑 Coronel (Horas)</label>
+830:                             <input type="number" id="inputHorasCoronel" placeholder="100" min="1" class="search-input-box" style="margin-bottom: 0;">
+831:                         </div>
+832:                     </div>
+833:                     <button class="btn-action" style="background: linear-gradient(135deg, #a855f7, #7e22ce); color: #fff; width: 100%; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="salvarHorasProvasAdmin()">💾 Salvar Horas de Prova</button>
+=== public\admin.html (822..836) ===
+822:                             <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+826:                             <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
+827:                         </div>
+828:                         <div>
+829:                             <label style="font-size: 11px; color: #ef4444; font-weight: bold; display: block; margin-bottom: 4px;">👑 Coronel (Horas)</label>
+830:                             <input type="number" id="inputHorasCoronel" placeholder="100" min="1" class="search-input-box" style="margin-bottom: 0;">
+831:                         </div>
+832:                     </div>
+833:                     <button class="btn-action" style="background: linear-gradient(135deg, #a855f7, #7e22ce); color: #fff; width: 100%; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="salvarHorasProvasAdmin()">💾 Salvar Horas de Prova</button>
+834:                 </div>
+835: 
+836:                 <!-- CONFIGURAR VALORES DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) -->
+=== public\admin.html (823..837) ===
+823:                         </div>
+824:                         <div>
+825:                             <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
+826:                             <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
+827:                         </div>
+828:                         <div>
+829:                             <label style="font-size: 11px; color: #ef4444; font-weight: bold; display: block; margin-bottom: 4px;">👑 Coronel (Horas)</label>
+830:                             <input type="number" id="inputHorasCoronel" placeholder="100" min="1" class="search-input-box" style="margin-bottom: 0;">
+831:                         </div>
+832:                     </div>
+833:                     <button class="btn-action" style="background: linear-gradient(135deg, #a855f7, #7e22ce); color: #fff; width: 100%; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="salvarHorasProvasAdmin()">💾 Salvar Horas de Prova</button>
+834:                 </div>
+835: 
+836:                 <!-- CONFIGURAR VALORES DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) -->
+837:                 <div class="card" style="border: 2px dashed #eab308; background: linear-gradient(145deg, rgba(234, 179, 8, 0.05), rgba(15, 23, 42, 0.85));">
+=== public\admin.html (830..844) ===
+830:                             <input type="number" id="inputHorasCoronel" placeholder="100" min="1" class="search-input-box" style="margin-bottom: 0;">
+831:                         </div>
+832:                     </div>
+833:                     <button class="btn-action" style="background: linear-gradient(135deg, #a855f7, #7e22ce); color: #fff; width: 100%; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="salvarHorasProvasAdmin()">💾 Salvar Horas de Prova</button>
+834:                 </div>
+835: 
+836:                 <!-- CONFIGURAR VALORES DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) -->
+837:                 <div class="card" style="border: 2px dashed #eab308; background: linear-gradient(145deg, rgba(234, 179, 8, 0.05), rgba(15, 23, 42, 0.85));">
+838:                     <h3 style="color: #fde047; border-color: rgba(234, 179, 8, 0.3);">🏆 Premiação da Tropa (17h às 02h)</h3>
+839:                     <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Configure os valores pagos aos três primeiros colocados no horário regulamentar:</p>
+840:                     <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-bottom: 12px;">
+841:                         <div>
+842:                             <label style="font-size: 11px; color: #fde047; font-weight: bold; display: block; margin-bottom: 4px;">🥇 1º Lugar (R$)</label>
+843:                             <input type="number" id="inputPremioPrimeiro" placeholder="25000" class="search-input-box" style="margin-bottom: 0;">
+844:                         </div>
+=== public\admin.html (937..951) ===
+937:             </div>
+938: 
+939:             <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px;">
+940:                 <button class="btn-action btn-aprovar" style="padding: 10px 16px;" onclick="executarSorteioImediato()">🎲 Girar Roleta Ao Vivo (2h+)</button>
+941:                 <button class="btn-action btn-demitir" style="padding: 10px 16px;" onclick="resetarElegiveisSorteio()">🔄 Resetar Ciclo</button>
+942:                 <button class="btn-action btn-reset" style="padding: 10px 16px;" onclick="limparElegiveis()">🧹 Limpar Elegíveis (2h+)</button>
+943:             </div>
+944: 
+945:             <!-- SORTEIO DE 1 TURNO -->
+946:             <div style="border-top: 1px dashed rgba(56, 189, 248, 0.4); padding-top: 14px; margin-top: 14px;">
+947:                 <h4 style="color: #38bdf8; font-size: 13px; margin-bottom: 6px;">⭐ Sorteio de Quem Fez 1 Turno (HOJE - Não Acumulativo):</h4>
+948:                 <div id="listaElegiveisUmTurno" style="max-height: 140px; overflow-y: auto; background: rgba(7, 13, 22, 0.7); border: 1px solid rgba(56, 189, 248, 0.2); border-radius: 10px; padding: 10px; font-size: 12px; color: #cbd5e1; margin-bottom: 10px;">
+949:                     A carregar quem fez 1 turno hoje...
+950:                 </div>
+951:                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+=== public\admin.html (975..989) ===
+975: 
+976:             <div style="margin-bottom: 12px;">
+977:                 <label style="font-size: 12px; color: #38bdf8; font-weight: 700; display: block; margin-bottom: 4px;">Título da Atualização:</label>
+978:                 <input type="text" id="inputTituloUpdateSistema" placeholder="Ex: Novo Exame de Coronel (100h) e Títulos no Perfil" class="search-input-box" style="margin-bottom: 0;">
+979:             </div>
+980: 
+981:             <div style="margin-bottom: 16px;">
+982:                 <label style="font-size: 12px; color: #38bdf8; font-weight: 700; display: block; margin-bottom: 4px;">Detalhes e Notas da Versão:</label>
+983:                 <textarea id="inputDetalhesUpdateSistema" rows="4" placeholder="Descreva os pontos principais atualizados (ex: Catálogo de provas liberado para consulta, 10 perguntas na prova de Coronel, registro de Top 1/2/3 no perfil)..." style="width: 100%; padding: 12px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 10px; color: white; resize: none; outline: none; font-size: 12px;"></textarea>
+984:             </div>
+985: 
+986:             <button class="btn-action" style="background: linear-gradient(135deg, #0284c7, #0369a1); font-weight: 700; font-size: 13px; margin: 0;" onclick="dispararAvisoAtualizacaoSistema()">
+987:                 🚀 Transmitir Atualização Para Todos os Jogadores
+988:             </button>
+989:         </div>
+=== public\admin.html (980..994) ===
+980: 
+981:             <div style="margin-bottom: 16px;">
+982:                 <label style="font-size: 12px; color: #38bdf8; font-weight: 700; display: block; margin-bottom: 4px;">Detalhes e Notas da Versão:</label>
+983:                 <textarea id="inputDetalhesUpdateSistema" rows="4" placeholder="Descreva os pontos principais atualizados (ex: Catálogo de provas liberado para consulta, 10 perguntas na prova de Coronel, registro de Top 1/2/3 no perfil)..." style="width: 100%; padding: 12px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 10px; color: white; resize: none; outline: none; font-size: 12px;"></textarea>
+984:             </div>
+985: 
+986:             <button class="btn-action" style="background: linear-gradient(135deg, #0284c7, #0369a1); font-weight: 700; font-size: 13px; margin: 0;" onclick="dispararAvisoAtualizacaoSistema()">
+987:                 🚀 Transmitir Atualização Para Todos os Jogadores
+988:             </button>
+989:         </div>
+990:     </div>
+991: 
+992:     <!-- ========================================== -->
+993:     <!-- ABA NOVA: PLANTÃO DE CORONÉIS & RELATÓRIOS -->
+994:     <!-- ========================================== -->
+=== public\admin.html (1031..1045) ===
+1031:             <div style="display: flex; gap: 8px; margin-bottom: 14px; flex-wrap: wrap;">
+1032:                 <button class="nav-btn-aba active btn-filtro-justificativa" onclick="filtrarJustificativasStatus('todos', this)">Todas</button>
+1033:                 <button class="nav-btn-aba btn-filtro-justificativa" onclick="filtrarJustificativasStatus('pendente', this)">Pendentes ⏳</button>
+1034:                 <button class="nav-btn-aba btn-filtro-justificativa" onclick="filtrarJustificativasStatus('aprovada', this)">Aprovadas ✅</button>
+1035:                 <button class="nav-btn-aba btn-filtro-justificativa" onclick="filtrarJustificativasStatus('arquivada', this)">Arquivadas 📁</button>
+1036:             </div>
+1037: 
+1038:             <input type="text" id="inputPesquisaJustificativas" placeholder="🔍 Pesquisar por nickname ou motivo..." oninput="renderizarJustificativasAdmin()" class="search-input-box" style="margin-bottom: 14px;">
+1039: 
+1040:             <div id="containerJustificativasAdmin" style="display: flex; flex-direction: column; gap: 12px;">
+1041:                 <p style="color: #94a3b8; font-size: 13px; text-align: center; padding: 20px;">A carregar justificativas...</p>
+1042:             </div>
+1043:         </div>
+1044:     </div>
+1045: 
+=== public\admin.html (1070..1084) ===
+1070:             </div>
+1071:             <div style="display: flex; gap: 8px;">
+1072:                 <input type="text" id="chatInput" placeholder="Digite sua mensagem no rádio..." class="search-input-box" style="margin-bottom: 0; flex: 1;">
+1073:                 <button class="btn-action btn-promover" style="padding: 10px 16px; margin-bottom: 0;" onclick="enviarMensagem()">Transmitir</button>
+1074:             </div>
+1075:         </div>
+1076:     </div>
+1077: 
+1078:     <!-- MODAL DE VISUALIZAÇÃO DE HISTÓRICO E AUDITORIA COMPLETA DE TURNOS -->
+1079:     <div id="modalAdminHistorico">
+1080:         <div class="modal-content">
+1081:             <button class="close-modal" onclick="fecharHistoricoAdmin()">X</button>
+1082:             <h3 id="tituloModalHistorico" style="color: #38bdf8; margin-bottom: 15px;">📜 Histórico de Membro</h3>
+1083:             <div id="conteudoAdminHistorico" style="font-size: 13px; color: #e2e8f0; display: flex; flex-direction: column; gap: 15px;">
+1084:                 <p>A carregar dados...</p>
+=== public\admin.html (1331..1345) ===
+1331:             const c = String(cargo || '').toLowerCase();
+1332:             if (c.includes('general')) return 'moldura-general';
+1333:             if (c.includes('coronel')) return 'moldura-coronel';
+1334:             if (c.includes('major')) return 'moldura-major';
+1335:             if (c.includes('tenente')) return 'moldura-tenente';
+1336:             if (c.includes('sargento')) return 'moldura-sargento';
+1337:             if (c.includes('soldado')) return 'moldura-soldado';
+1338:             return 'moldura-privado';
+1339:         }
+1340: 
+1341:         const socket = io({
+=== public\dashboard.html (177..191) ===
+177:             background: linear-gradient(135deg, rgba(220, 38, 38, 0.15), rgba(15, 23, 42, 0.95)) !important;
+178:             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+179:         }
+180:         .moldura-major {
+181:             border: 2px solid #d97706 !important;
+182:             outline: 1px solid rgba(245, 158, 11, 0.35) !important;
+183:             outline-offset: 1px !important;
+184:             background: linear-gradient(135deg, rgba(217, 119, 6, 0.15), rgba(15, 23, 42, 0.95)) !important;
+185:             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+186:         }
+187:         .moldura-tenente {
+188:             border: 2px solid #ca8a04 !important;
+189:             outline: 1px solid rgba(234, 179, 8, 0.3) !important;
+190:             outline-offset: 1px !important;
+191:             background: linear-gradient(135deg, rgba(202, 138, 4, 0.15), rgba(15, 23, 42, 0.95)) !important;
+=== public\dashboard.html (184..198) ===
+184:             background: linear-gradient(135deg, rgba(217, 119, 6, 0.15), rgba(15, 23, 42, 0.95)) !important;
+185:             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+186:         }
+187:         .moldura-tenente {
+188:             border: 2px solid #ca8a04 !important;
+189:             outline: 1px solid rgba(234, 179, 8, 0.3) !important;
+190:             outline-offset: 1px !important;
+191:             background: linear-gradient(135deg, rgba(202, 138, 4, 0.15), rgba(15, 23, 42, 0.95)) !important;
+192:             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+193:         }
+194:         .moldura-sargento {
+195:             border: 2px solid #0284c7 !important;
+196:             outline: 1px solid rgba(56, 189, 248, 0.35) !important;
+197:             outline-offset: 1px !important;
+198:             background: linear-gradient(135deg, rgba(2, 132, 199, 0.15), rgba(15, 23, 42, 0.95)) !important;
+=== public\dashboard.html (191..205) ===
+191:             background: linear-gradient(135deg, rgba(202, 138, 4, 0.15), rgba(15, 23, 42, 0.95)) !important;
+192:             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+193:         }
+194:         .moldura-sargento {
+195:             border: 2px solid #0284c7 !important;
+196:             outline: 1px solid rgba(56, 189, 248, 0.35) !important;
+197:             outline-offset: 1px !important;
+198:             background: linear-gradient(135deg, rgba(2, 132, 199, 0.15), rgba(15, 23, 42, 0.95)) !important;
+199:             box-shadow: 0 2px 6px rgba(0, 0, 0, 0.5) !important;
+200:         }
+201:         .moldura-soldado {
+202:             border: 1.5px solid #475569 !important;
+203:             background: rgba(30, 41, 59, 0.95) !important;
+204:             box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4) !important;
+205:         }
+=== public\dashboard.html (575..589) ===
+575: 
+576:         .status-ativo { background-color: #22c55e; color: #fff; box-shadow: 0 0 10px rgba(34, 197, 94, 0.4); }
+577:         .badge-cargo-general, .badge-cargo-coronel { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+578:         .badge-cargo-major, .badge-cargo-tenente { background: linear-gradient(135deg, #f59e0b, #d97706); color: #000; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+579:         .badge-cargo-sargento { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #000; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+580:         .badge-cargo-soldado, .badge-cargo-privado { background: rgba(51, 65, 85, 0.85); color: #e2e8f0; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+581:         .avatar-preview {
+582:             width: 95px;
+583:             height: 95px;
+584:             border-radius: 50%;
+585:             object-fit: cover;
+586:             border: 3px solid #38bdf8;
+587:             box-shadow: 0 0 20px rgba(56, 189, 248, 0.5);
+588:             background: rgba(15, 23, 42, 0.9);
+589:             display: flex;
+=== public\dashboard.html (576..590) ===
+576:         .status-ativo { background-color: #22c55e; color: #fff; box-shadow: 0 0 10px rgba(34, 197, 94, 0.4); }
+577:         .badge-cargo-general, .badge-cargo-coronel { background: linear-gradient(135deg, #ef4444, #b91c1c); color: #fff; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+578:         .badge-cargo-major, .badge-cargo-tenente { background: linear-gradient(135deg, #f59e0b, #d97706); color: #000; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+579:         .badge-cargo-sargento { background: linear-gradient(135deg, #38bdf8, #0284c7); color: #000; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+580:         .badge-cargo-soldado, .badge-cargo-privado { background: rgba(51, 65, 85, 0.85); color: #e2e8f0; padding: 4px 10px; border-radius: 6px; font-weight: bold; }
+581:         .avatar-preview {
+582:             width: 95px;
+583:             height: 95px;
+584:             border-radius: 50%;
+585:             object-fit: cover;
+586:             border: 3px solid #38bdf8;
+587:             box-shadow: 0 0 20px rgba(56, 189, 248, 0.5);
+588:             background: rgba(15, 23, 42, 0.9);
+589:             display: flex;
+590:             align-items: center;
+=== public\dashboard.html (744..758) ===
+744:             color: #e2e8f0;
+745:             font-size: 13px;
+746:         }
+747:         #modalHistorico, #modalMissaoComprovante, #modalPerfil {
+748:             display: none;
+749:             position: fixed;
+750:             top: 0; left: 0; width: 100%; height: 100%;
+751:             background: rgba(3, 7, 18, 0.85);
+752:             backdrop-filter: blur(8px);
+753:             -webkit-backdrop-filter: blur(8px);
+754:             justify-content: center;
+755:             align-items: center;
+756:             z-index: 1000;
+757:         }
+758:         .modal-content {
+=== public\dashboard.html (1319..1333) ===
+1319:                 <span class="icon">🎙️</span>
+1320:                 <span>Central de Voz (Call)</span>
+1321:             </button>
+1322:             <button class="drawer-nav-item" data-tab="provas" onclick="mudarAba('provas')">
+1323:                 <span class="icon">🎓</span>
+1324:                 <span>Testes & Exames de Cargo</span>
+1325:             </button>
+1326:             <button class="drawer-nav-item" data-tab="ranking" onclick="mudarAba('ranking')">
+1327:                 <span class="icon">🏆</span>
+1328:                 <span>Ranking da Tropa</span>
+1329:             </button>
+1330:             <button class="drawer-nav-item" data-tab="regras-cronograma" onclick="mudarAba('regras-cronograma')">
+1331:                 <span class="icon">📖</span>
+1332:                 <span>Regras & Cronograma</span>
+1333:             </button>
+=== public\dashboard.html (1321..1335) ===
+1321:             </button>
+1322:             <button class="drawer-nav-item" data-tab="provas" onclick="mudarAba('provas')">
+1323:                 <span class="icon">🎓</span>
+1324:                 <span>Testes & Exames de Cargo</span>
+1325:             </button>
+1326:             <button class="drawer-nav-item" data-tab="ranking" onclick="mudarAba('ranking')">
+1327:                 <span class="icon">🏆</span>
+1328:                 <span>Ranking da Tropa</span>
+1329:             </button>
+1330:             <button class="drawer-nav-item" data-tab="regras-cronograma" onclick="mudarAba('regras-cronograma')">
+1331:                 <span class="icon">📖</span>
+1332:                 <span>Regras & Cronograma</span>
+1333:             </button>
+1334:             <button class="drawer-nav-item" data-tab="coronel-plantao" id="navItemCoronelPlantao" style="color: #facc15;" onclick="mudarAba('coronel-plantao')">
+1335:                 <span class="icon">👑</span>
+=== public\dashboard.html (1428..1442) ===
+1428: 
+1429:                 <div style="margin-top: 18px;">
+1430:                     <label style="font-size: 13px; color: #e2e8f0; font-weight: 500;">Anexar Print do Jogo (1 para Iniciar e 1 para Finalizar)</label>
+1431:                     <input type="file" id="fotoComprovante" accept="image/*" style="width: 100%; padding: 10px; margin-top: 6px; background: rgba(7, 13, 22, 0.7); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 10px; color: white; font-size: 13px;" onchange="converterFotoLocal(this)">
+1432:                     <div id="statusAnexo" style="font-size: 12px; color: #22c55e; margin-top: 6px;"></div>
+1433:                 </div>
+1434: 
+1435:                 <button class="btn-action" id="btnCheckin" onclick="fazerCheckin()">Iniciar Turno (Check-in)</button>
+1436:                 <button class="btn-action" id="btnPausar" style="background: linear-gradient(135deg, #eab308, #ca8a04); color: #000; display: none;" onclick="alternarPausa()">Pausar Turno</button>
+1437:                 <button class="btn-action" id="btnCheckout" style="background: linear-gradient(135deg, #16a34a, #15803d);" onclick="fazerCheckout()">Finalizar Turno (Check-out)</button>
+1438:             </div>
+1439: 
+1440:         </div>
+1441:     </div>
+1442: 
+=== public\dashboard.html (1458..1472) ===
+1458:                     </div>
+1459:                 </div>
+1460:                 <p style="font-size: 12px; color: #cbd5e1; line-height: 1.5;" id="textoDescricaoCarteira">
+1461:                     • Cada missão diária concluída com comprovante (print) gera o valor configurado na tua carteira digital.
+1462:                 </p>
+1463:             </div>
+1464: 
+1465:             <div class="card" id="cardExtratoCarteira" style="border: 1px solid rgba(16, 185, 129, 0.35);">
+1466:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(16, 185, 129, 0.2); padding-bottom: 8px; margin-bottom: 12px;">
+1467:                     <h3 style="border: none; margin: 0; padding: 0; color: #34d399; font-size: 15px;">📜 Extrato / Bonificações Recebidas</h3>
+1468:                     <button onclick="sincronizarCarteiraEMissoes()" style="background: rgba(16, 185, 129, 0.2); border: 1px solid #10b981; color: #34d399; padding: 4px 10px; border-radius: 6px; font-size: 11px; cursor: pointer; font-weight: 600;">🔄 Atualizar</button>
+1469:                 </div>
+1470:                 <div id="listaExtratoCarteiraContainer" style="max-height: 200px; overflow-y: auto; -webkit-overflow-scrolling: touch; display: flex; flex-direction: column; gap: 8px;">
+1471:                     <span style="color: #94a3b8; font-size: 12px; text-align: center; padding: 10px;">A carregar extrato...</span>
+1472:                 </div>
+=== public\dashboard.html (1592..1606) ===
+1592:                 </div>
+1593:                 <div style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+1594:                     <div style="background: rgba(7, 13, 22, 0.7); padding: 12px 14px; border-radius: 10px; border-left: 4px solid #38bdf8;">
+1595:                         <b style="color: #7dd3fc;">• TURNO DE TRABALHO (17:00 ÀS 02:00):</b> O horário oficial de serviço é das <b>17:00 às 02:00</b> (horário de Brasília). Todos os membros devem estar <b>obrigatoriamente de serviço e devidamente uniformizados</b>. Solicitação de folga ou dispensa deve ser submetida e aprovada exclusivamente com o <b>General ou Coronéis</b>.
+1596:                     </div>
+1597:                     <div style="background: rgba(7, 13, 22, 0.7); padding: 12px 14px; border-radius: 10px; border-left: 4px solid #eab308;">
+1598:                         <b style="color: #fde047;">• AUTONOMIA DISCIPLINAR:</b> <b>Nota:</b> O General e os Coronéis têm o direito e autoridade de relatar à administração ou aplicar ações disciplinares de forma independente e sumária caso detectem qualquer infrator na tropa.
+1599:                     </div>
+1600:                     <div style="background: rgba(7, 13, 22, 0.7); padding: 12px 14px; border-radius: 10px; border-left: 4px solid #ef4444;">
+1601:                         <b style="color: #fca5a5;">• LIMITE MÁXIMO DE LIDERANÇA:</b> A estrutura de comando superior comporta no máximo <b>7 Coronéis + 1 Líder (General)</b>, totalizando rigorosamente <b>8 líderes</b> na cúpula do Exército Brasileiro.
+1602:                     </div>
+1603:                 </div>
+1604:             </div>
+1605: 
+1606:             <!-- CAPÍTULO 1 — DISPOSIÇÕES GERAIS -->
+=== public\dashboard.html (1782..1796) ===
+1782:                         <b>4.15</b> — Modificação não autorizada de uniforme militar, descaracterização do padrão ou uso de peças civis em serviço.
+1783:                     </div>
+1784:                     <div style="background: rgba(234, 179, 8, 0.12); border: 1.5px solid #eab308; padding: 12px 14px; border-radius: 8px;">
+1785:                         <b style="color: #fde047;">4.16 — REGRA CRÍTICA DE MÁSCARA:</b> É estritamente proibido o uso de máscara ou balaclava sem justificativa tática comprovada. Caso seja imperativo o uso, <b>é obrigatório relatar imediatamente no rádio tático o motivo operacional e a identificação do operador</b> antes de colocá-la.
+1786:                     </div>
+1787:                     <div style="background: rgba(234, 179, 8, 0.12); border: 1.5px solid #eab308; padding: 12px 14px; border-radius: 8px;">
+1788:                         <b style="color: #fde047;">4.17 — REGRA CRÍTICA DE DESLOCAMENTO:</b> É proibido sair das dependências da base militar/quartel <b>sem relatar previamente no rádio tático militar</b> o destino (QTH), a missão e a viatura utilizada.
+1789:                     </div>
+1790:                     <div style="background: rgba(15, 23, 42, 0.7); padding: 10px 14px; border-radius: 8px; border-left: 3px solid #ef4444;">
+1791:                         <b>4.18</b> — Franqueamento de acesso de civis ou membros desautorizados às áreas restritas do quartel.
+1792:                     </div>
+1793:                     <div style="background: rgba(15, 23, 42, 0.7); padding: 10px 14px; border-radius: 8px; border-left: 3px solid #ef4444;">
+1794:                         <b>4.19</b> — Propagação de calúnias, discórdia interna ou desagregação do espírito de corpo da tropa.
+1795:                     </div>
+1796:                     <div style="background: rgba(15, 23, 42, 0.7); padding: 10px 14px; border-radius: 8px; border-left: 3px solid #ef4444;">
+=== public\dashboard.html (1851..1865) ===
+1851:                 <h3 style="color: #eab308;">📜 Regras Operacionais e RP</h3>
+1852:                 <ul style="font-size: 13px; color: #e2e8f0; line-height: 1.7; padding-left: 18px;">
+1853:                     <li>Ações sem autorização oficial podem ser <b>canceladas imediatamente</b> pela moderação.</li>
+1854:                     <li>Todos os envolvidos sem aprovação ficam sujeitos às punições correspondentes da ação.</li>
+1855:                     <li>Exige <b>RP prévio comprovado</b>, com história coerente, contexto estratégico e evidências claras.</li>
+1856:                     <li>Não exige número paritário de invasores e defensores (apenas é exigido que o <b>líder da facção rival esteja online</b>).</li>
+1857:                     <li><b>Invasões de facção ao Exército Brasileiro (EB):</b> permitidas exclusivamente entre <b>17h e 00h</b>, desde que previamente agendadas.</li>
+1858:                     <li><b>Pacificações:</b> exigem agendamento formal com no mínimo <b>24 horas de antecedência</b> (com data, horário e organizações envolvidas).</li>
+1859:                 </ul>
+1860:             </div>
+1861: 
+1862:             <div class="card" style="border: 1px solid rgba(239, 68, 68, 0.4);">
+1863:                 <h3 style="color: #f87171;">🚫 Proibições Estritas & Tabela de Punições</h3>
+1864:                 <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+1865:                     <div style="background: rgba(15, 23, 42, 0.7); padding: 12px; border-radius: 10px; border-left: 4px solid #ef4444; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+=== public\dashboard.html (1852..1866) ===
+1852:                 <ul style="font-size: 13px; color: #e2e8f0; line-height: 1.7; padding-left: 18px;">
+1853:                     <li>Ações sem autorização oficial podem ser <b>canceladas imediatamente</b> pela moderação.</li>
+1854:                     <li>Todos os envolvidos sem aprovação ficam sujeitos às punições correspondentes da ação.</li>
+1855:                     <li>Exige <b>RP prévio comprovado</b>, com história coerente, contexto estratégico e evidências claras.</li>
+1856:                     <li>Não exige número paritário de invasores e defensores (apenas é exigido que o <b>líder da facção rival esteja online</b>).</li>
+1857:                     <li><b>Invasões de facção ao Exército Brasileiro (EB):</b> permitidas exclusivamente entre <b>17h e 00h</b>, desde que previamente agendadas.</li>
+1858:                     <li><b>Pacificações:</b> exigem agendamento formal com no mínimo <b>24 horas de antecedência</b> (com data, horário e organizações envolvidas).</li>
+1859:                 </ul>
+1860:             </div>
+1861: 
+1862:             <div class="card" style="border: 1px solid rgba(239, 68, 68, 0.4);">
+1863:                 <h3 style="color: #f87171;">🚫 Proibições Estritas & Tabela de Punições</h3>
+1864:                 <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 10px;">
+1865:                     <div style="background: rgba(15, 23, 42, 0.7); padding: 12px; border-radius: 10px; border-left: 4px solid #ef4444; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+1866:                         <span style="font-size: 13px; color: #e2e8f0;">Proibido famílias invadirem as instalações do <b>Exército Brasileiro</b>.</span>
+=== public\dashboard.html (1940..1954) ===
+1940:                 </div>
+1941:                 <div style="display: flex; flex-direction: column; gap: 10px; font-size: 13px;">
+1942:                     <div style="background: rgba(7, 13, 22, 0.7); padding: 12px 14px; border-radius: 10px; border-left: 4px solid #a855f7;">
+1943:                         <b style="color: #e9d5ff;">6.1 — HIERARQUIA E TRATAMENTO MILITAR:</b> Subordinação estrita à cadeia de comando. Superiores devem ser tratados obrigatoriamente por sua devida patente ou pelas expressões formais <b>"Senhor"</b> ou <b>"Comandante"</b>, mantendo continência e respeito institucional inabaláveis.
+1944:                     </div>
+1945:                     <div style="background: rgba(7, 13, 22, 0.7); padding: 12px 14px; border-radius: 10px; border-left: 4px solid #a855f7;">
+1946:                         <b style="color: #e9d5ff;">6.2 — CONDUTA E FONIA DE RÁDIO:</b> Utilização do rádio tático militar estritamente para informes operacionais, patrulhas, defesas de base e ordens de serviço. É obrigatório o emprego dos <b>Códigos Q regulamentares</b> e a proibição de conversas paralelas, debates fúteis ou poluição do canal.
+1947:                     </div>
+1948:                 </div>
+1949:             </div>
+1950: 
+1951:             <!-- CAPÍTULO 7 -->
+1952:             <div class="card" style="border: 2px solid #22c55e; background: linear-gradient(145deg, rgba(34, 197, 94, 0.08), rgba(15, 23, 42, 0.95));">
+1953:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(34, 197, 94, 0.3); padding-bottom: 10px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+1954:                     <h3 style="color: #34d399; border: none; margin: 0; padding: 0;">⏱️ CAPÍTULO 7 — HORÁRIO DE TRABALHO E ASSIDUIDADE</h3>
+=== public\dashboard.html (2167..2181) ===
+2167:                 <h3 style="color: #38bdf8;">📌 Critérios Regulamentares de Classificação</h3>
+2168:                 <ul style="font-size: 13px; color: #e2e8f0; line-height: 1.7; padding-left: 18px;">
+2169:                     <li>Apenas plantões realizados dentro da janela oficial (<b>17:00 às 02:00</b> no fuso oficial de <i>Brasília</i>) pontuam no ranking.</li>
+2170:                     <li>O tempo mínimo para validação de cada turno é de <b>30 minutos</b> ininterruptos com comprovação de print.</li>
+2171:                     <li>O fechamento do turno é automatizado pontualmente às <b>02:05</b>, assegurando que o tempo válido até 02:00 seja consolidado com precisão.</li>
+2172:                     <li>Em caso de empate em tempo, prevalece o membro com maior assiduidade e maior número de missões diárias concluídas.</li>
+2173:                 </ul>
+2174:             </div>
+2175:         </div>
+2176:     </div>
+2177: 
+2178:     <!-- ========================================== -->
+2179:     <!-- CATEGORIA DEDICADA: TESTES & EXAMES DE CARGO -->
+2180:     <!-- ========================================== -->
+2181:     <div id="aba-provas" class="tab-content">
+=== public\dashboard.html (2176..2190) ===
+2176:     </div>
+2177: 
+2178:     <!-- ========================================== -->
+2179:     <!-- CATEGORIA DEDICADA: TESTES & EXAMES DE CARGO -->
+2180:     <!-- ========================================== -->
+2181:     <div id="aba-provas" class="tab-content">
+2182:         <div style="max-width: 720px; margin: 0 auto;">
+2183:             <!-- CABEÇALHO DO MÓDULO DE TESTES -->
+2184:             <div class="card" style="border: 2px solid #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.12), rgba(15, 23, 42, 0.96));">
+2185:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(168, 85, 247, 0.3); padding-bottom: 10px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+2186:                     <div style="display: flex; align-items: center; gap: 8px;">
+2187:                         <span style="font-size: 24px;">🎓</span>
+2188:                         <h3 style="border: none; margin: 0; padding: 0; color: #c084fc;">Central Oficial de Testes & Promoções</h3>
+2189:                     </div>
+2190:                     <button class="btn-side-menu-trigger" onclick="alternarSideDrawer(true)" style="width: 36px; height: 36px; font-size: 16px;">☰</button>
+=== public\dashboard.html (2178..2192) ===
+2178:     <!-- ========================================== -->
+2179:     <!-- CATEGORIA DEDICADA: TESTES & EXAMES DE CARGO -->
+2180:     <!-- ========================================== -->
+2181:     <div id="aba-provas" class="tab-content">
+2182:         <div style="max-width: 720px; margin: 0 auto;">
+2183:             <!-- CABEÇALHO DO MÓDULO DE TESTES -->
+2184:             <div class="card" style="border: 2px solid #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.12), rgba(15, 23, 42, 0.96));">
+2185:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(168, 85, 247, 0.3); padding-bottom: 10px; margin-bottom: 14px; flex-wrap: wrap; gap: 8px;">
+2186:                     <div style="display: flex; align-items: center; gap: 8px;">
+2187:                         <span style="font-size: 24px;">🎓</span>
+2188:                         <h3 style="border: none; margin: 0; padding: 0; color: #c084fc;">Central Oficial de Testes & Promoções</h3>
+2189:                     </div>
+2190:                     <button class="btn-side-menu-trigger" onclick="alternarSideDrawer(true)" style="width: 36px; height: 36px; font-size: 16px;">☰</button>
+2191:                 </div>
+2192:                 <p style="font-size: 13px; color: #e2e8f0; line-height: 1.6; margin-bottom: 12px;">
+=== public\dashboard.html (2190..2204) ===
+2190:                     <button class="btn-side-menu-trigger" onclick="alternarSideDrawer(true)" style="width: 36px; height: 36px; font-size: 16px;">☰</button>
+2191:                 </div>
+2192:                 <p style="font-size: 13px; color: #e2e8f0; line-height: 1.6; margin-bottom: 12px;">
+2193:                     Todas as provas de subida de patente ficam <b>abertamente visíveis para toda a tropa</b> consultar seus objetivos e requisitos. O botão de realização de cada prova só é liberado ao atingir a quantidade de horas exigida no jogo!
+2194:                 </p>
+2195:                 <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(7, 13, 22, 0.7); padding: 10px 14px; border-radius: 10px; border-left: 3px solid #38bdf8;">
+2196:                     <span style="font-size: 12px; color: #cbd5e1;">Minhas Horas Ativas Homologadas:</span>
+2197:                     <b id="displayMinhasHorasProvas" style="font-size: 15px; color: #22c55e;">0.0h</b>
+2198:                 </div>
+2199:                 <button class="btn-action" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; margin-top: 12px; padding: 10px; font-size: 12px; font-weight: 700;" onclick="abrirGuiaRapidoEstudo()">
+2200:                     📖 Guia Rápido de Estudo: Regras & Códigos Q
+2201:                 </button>
+2202:             </div>
+2203: 
+2204:             <!-- CATÁLOGO COMPLETO DE PROVAS VISÍVEIS (SARGENTO, TENENTE, MAJOR E CORONEL 100H) -->
+=== public\dashboard.html (2194..2208) ===
+2194:                 </p>
+2195:                 <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(7, 13, 22, 0.7); padding: 10px 14px; border-radius: 10px; border-left: 3px solid #38bdf8;">
+2196:                     <span style="font-size: 12px; color: #cbd5e1;">Minhas Horas Ativas Homologadas:</span>
+2197:                     <b id="displayMinhasHorasProvas" style="font-size: 15px; color: #22c55e;">0.0h</b>
+2198:                 </div>
+2199:                 <button class="btn-action" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; margin-top: 12px; padding: 10px; font-size: 12px; font-weight: 700;" onclick="abrirGuiaRapidoEstudo()">
+2200:                     📖 Guia Rápido de Estudo: Regras & Códigos Q
+2201:                 </button>
+2202:             </div>
+2203: 
+2204:             <!-- CATÁLOGO COMPLETO DE PROVAS VISÍVEIS (SARGENTO, TENENTE, MAJOR E CORONEL 100H) -->
+2205:             <div class="card" style="border: 1px solid rgba(56, 189, 248, 0.35);">
+2206:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding-bottom: 8px; margin-bottom: 14px;">
+2207:                     <h4 style="color: #38bdf8; margin: 0; font-size: 14px;">📋 Catálogo de Exames & Requisitos de Carreira</h4>
+2208:                     <button onclick="verificarProgressoProvas()" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; padding: 4px 10px; border-radius: 6px; font-size: 11px; cursor: pointer;">🔄 Atualizar</button>
+=== public\dashboard.html (2201..2215) ===
+2201:                 </button>
+2202:             </div>
+2203: 
+2204:             <!-- CATÁLOGO COMPLETO DE PROVAS VISÍVEIS (SARGENTO, TENENTE, MAJOR E CORONEL 100H) -->
+2205:             <div class="card" style="border: 1px solid rgba(56, 189, 248, 0.35);">
+2206:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding-bottom: 8px; margin-bottom: 14px;">
+2207:                     <h4 style="color: #38bdf8; margin: 0; font-size: 14px;">📋 Catálogo de Exames & Requisitos de Carreira</h4>
+2208:                     <button onclick="verificarProgressoProvas()" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; padding: 4px 10px; border-radius: 6px; font-size: 11px; cursor: pointer;">🔄 Atualizar</button>
+2209:                 </div>
+2210:                 <div id="containerCatalogoProvasVisiveis" style="display: flex; flex-direction: column; gap: 14px;">
+2211:                     <p style="color: #94a3b8; font-size: 12px; text-align: center; padding: 16px;">A carregar catálogo de exames...</p>
+2212:                 </div>
+2213:             </div>
+2214:         </div>
+2215:     </div>
+=== public\dashboard.html (2204..2218) ===
+2204:             <!-- CATÁLOGO COMPLETO DE PROVAS VISÍVEIS (SARGENTO, TENENTE, MAJOR E CORONEL 100H) -->
+2205:             <div class="card" style="border: 1px solid rgba(56, 189, 248, 0.35);">
+2206:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding-bottom: 8px; margin-bottom: 14px;">
+2207:                     <h4 style="color: #38bdf8; margin: 0; font-size: 14px;">📋 Catálogo de Exames & Requisitos de Carreira</h4>
+2208:                     <button onclick="verificarProgressoProvas()" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; padding: 4px 10px; border-radius: 6px; font-size: 11px; cursor: pointer;">🔄 Atualizar</button>
+2209:                 </div>
+2210:                 <div id="containerCatalogoProvasVisiveis" style="display: flex; flex-direction: column; gap: 14px;">
+2211:                     <p style="color: #94a3b8; font-size: 12px; text-align: center; padding: 16px;">A carregar catálogo de exames...</p>
+2212:                 </div>
+2213:             </div>
+2214:         </div>
+2215:     </div>
+2216: 
+2217:     <!-- ========================================== -->
+2218:     <!-- CATEGORIA: PLANTÃO DE CORONEL (3 HORAS INDEPENDENTE) -->
+=== public\dashboard.html (2205..2219) ===
+2205:             <div class="card" style="border: 1px solid rgba(56, 189, 248, 0.35);">
+2206:                 <div style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(56, 189, 248, 0.25); padding-bottom: 8px; margin-bottom: 14px;">
+2207:                     <h4 style="color: #38bdf8; margin: 0; font-size: 14px;">📋 Catálogo de Exames & Requisitos de Carreira</h4>
+2208:                     <button onclick="verificarProgressoProvas()" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; padding: 4px 10px; border-radius: 6px; font-size: 11px; cursor: pointer;">🔄 Atualizar</button>
+2209:                 </div>
+2210:                 <div id="containerCatalogoProvasVisiveis" style="display: flex; flex-direction: column; gap: 14px;">
+2211:                     <p style="color: #94a3b8; font-size: 12px; text-align: center; padding: 16px;">A carregar catálogo de exames...</p>
+2212:                 </div>
+2213:             </div>
+2214:         </div>
+2215:     </div>
+2216: 
+2217:     <!-- ========================================== -->
+2218:     <!-- CATEGORIA: PLANTÃO DE CORONEL (3 HORAS INDEPENDENTE) -->
+2219:     <!-- ========================================== -->
+=== public\dashboard.html (2207..2221) ===
+2207:                     <h4 style="color: #38bdf8; margin: 0; font-size: 14px;">📋 Catálogo de Exames & Requisitos de Carreira</h4>
+2208:                     <button onclick="verificarProgressoProvas()" style="background: rgba(56, 189, 248, 0.2); border: 1px solid #38bdf8; color: #38bdf8; padding: 4px 10px; border-radius: 6px; font-size: 11px; cursor: pointer;">🔄 Atualizar</button>
+2209:                 </div>
+2210:                 <div id="containerCatalogoProvasVisiveis" style="display: flex; flex-direction: column; gap: 14px;">
+2211:                     <p style="color: #94a3b8; font-size: 12px; text-align: center; padding: 16px;">A carregar catálogo de exames...</p>
+2212:                 </div>
+2213:             </div>
+2214:         </div>
+2215:     </div>
+2216: 
+2217:     <!-- ========================================== -->
+=== public\index.html (239..253) ===
+239: 
+240:             if (isRegisterMode) {
+241:                 title.innerText = 'Novo Operacional';
+242:                 subtitle.innerText = 'Registo para aprovação do Comando';
+243:                 btn.innerText = 'Solicitar Registo';
+244:                 toggleBtn.innerText = 'Já tem conta? Fazer Login';
+245:             } else {
+246:                 title.innerText = 'Gestão Salazar';
+247:                 subtitle.innerText = 'Autenticação do Efetivo Operacional';
+248:                 btn.innerText = 'Entrar no Sistema';
+249:                 toggleBtn.innerText = 'Não tem conta? Solicitar Registo';
+250:             }
+251:         }
+252: 
+253:         function mostrarModalCustomizado(titulo, mensagem) {
+=== public\index.html (276..290) ===
+276: 
+277:                 if (response.ok && data.success) {
+278:                     if (isRegisterMode) {
+279:                         mostrarModalCustomizado('Registo Solicitado', 'Registo solicitado com sucesso! Aguarde a aprovação do Comando.');
+280:                         alternarModo();
+281:                     } else {
+282:                         localStorage.setItem('user', JSON.stringify(data.user));
+283:                         window.location.href = 'dashboard.html';
+284:                     }
+285:                 } else {
+286:                     err.innerText = data.message || 'Erro na autenticação.';
+287:                 }
+288:             } catch (error) {
+289:                 console.error(error);
+290:                 err.innerText = 'Erro de conexão com o servidor.';
+=== public\register.html (142..156) ===
+142:                 const data = await response.json();
+143: 
+144:                 if (response.ok && data.success) {
+145:                     alert('Conta criada com sucesso! Aguarde aprovação do comando para aceder.');
+146:                     window.location.href = 'index.html';
+147:                 } else {
+148:                     alert(data.message || 'Erro ao realizar registo.');
+149:                 }
+150:             } catch (error) {
+151:                 console.error('Erro na requisição:', error);
+152:                 alert('Erro de conexão com o servidor.');
+153:             }
+154:         });
+155:     </script>
+156: </body>
+=== public\voz.js (1..13) ===
+1: // ==========================================
+2: // SISTEMA DE VOZ WEBRTC & HIERARQUIA (ESTILO DISCORD)
+3: // ==========================================
+4: 
+5: let localStream = null;
+6: let peerConnections = {};
+7: let iceCandidateQueues = {};
+8: let isMuted = false;
+9: let socketVoz = null;
+10: let salaVozAtual = 'sala_geral_salazar';
+11: let conectadoNaCall = false;
+12: let audioCtxSons = null;
+13: let idsParticipantesAnteriores = new Set();
