@@ -11,7 +11,7 @@ const BatePontoSchema = new mongoose.Schema({
   },
   status: { 
     type: String, 
-    enum: ['presente', 'justificado', 'faltou', 'pausado'], 
+    enum: ['presente', 'justificado', 'faltou', 'pausado', 'em_verificacao'], 
     default: 'presente' 
   },
   duracao: { type: String, default: '00:00:00' },

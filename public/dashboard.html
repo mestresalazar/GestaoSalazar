@@ -1410,19 +1410,19 @@
                 <p id="etapaAtual" style="color: #e2e8f0; font-size: 13px;">Etapa: A carregar horário regulamentar (Brasília)...</p>
 
                 <div class="timer-display" id="timerDisplay">00:00:00</div>
-            <p id="avisoTempoMinimo" style="text-align: center; font-size: 12px; color: #eab308; margin-top: 10px;">⏱️ Horário Oficial de Brasília (17h–02h). Mínimo de <b>30 min</b>. Confirmação de <b>1 em 1 hora</b> temporariamente desativada; turno segue normal.</p>
+            <p id="avisoTempoMinimo" style="text-align: center; font-size: 12px; color: #eab308; margin-top: 10px;">⏱️ Horário Oficial de Brasília (17h–02h). Mínimo de <b>30 min</b>. Confirmação de presença a cada <b>1 hora</b> com aviso de 10 minutos de antecedência. O turno nunca pausa nem é excluído.</p>
 
-                <!-- BANNER DE VERIFICAÇÃO DE 3 HORAS PARA CONTINUAR -->
+                <!-- BANNER DE VERIFICAÇÃO DE 1 HORA (SEM PAUSAR OU EXCLUIR) -->
                 <div id="boxVerificacao3h" style="display: none; margin-top: 14px; background: linear-gradient(145deg, rgba(234, 179, 8, 0.18), rgba(15, 23, 42, 0.95)); border: 1.5px solid #eab308; padding: 12px 14px; border-radius: 12px; text-align: left; animation: fadeIn 0.3s ease;">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
-                        <b style="color: #fde047; font-size: 13px;">⚠️ Verificação de 3 Horas de Turno</b>
-                        <span id="badgeMinutosRestantes3h" style="background: rgba(234, 179, 8, 0.25); color: #fde047; font-size: 11px; padding: 2px 8px; border-radius: 6px; font-weight: 700;">Aviso Prévio</span>
+                        <b style="color: #fde047; font-size: 13px;">⚠️ Verificação de Presença no Turno (1h)</b>
+                        <span id="badgeMinutosRestantes3h" style="background: rgba(234, 179, 8, 0.25); color: #fde047; font-size: 11px; padding: 2px 8px; border-radius: 6px; font-weight: 700;">Aviso Prévio (10 min)</span>
                     </div>
                     <p id="textoDescricao3h" style="font-size: 12px; color: #e2e8f0; line-height: 1.5; margin-bottom: 10px;">
-                        O seu turno atingiu 3 horas. Para <b>continuar contabilizando</b> além de 03:00:00, confirme a sua presença abaixo. O seu turno não será excluído e você pode encerrar com o print de Check-out quando desejar.
+                        Verificação regular de 1 em 1 hora. O seu turno <b>continua ativo normalmente e nunca é pausado ou excluído</b>. Confirme sua presença para manter seu status regularizado na tropa.
                     </p>
                     <button id="btnConfirmar3hContinuar" onclick="abrirModalVerificacao3h()" style="background: linear-gradient(135deg, #eab308, #ca8a04); color: #000; border: none; font-weight: 800; font-size: 12px; padding: 9px 16px; border-radius: 8px; cursor: pointer; width: 100%;">
-                        ⚡ Confirmar Presença e Continuar Turno
+                        ⚡ Confirmar Presença (Turno Ativo)
                     </button>
                 </div>
 
@@ -5366,9 +5366,13 @@ function abrirModalProva() {
                     }
                     const mins = Math.floor(totalSegundosMembro / 60);
                     const estaPausado = u.estadoTurno === 'pausado';
-                    const badgeHtml = estaPausado
-                        ? '<span class="status-badge" style="background:#eab308; color:#000; font-size:10px;">PAUSADO</span>'
-                        : '<span class="status-badge status-ativo" style="font-size:10px;">EM PLANTÃO</span>';
+                    const emVerificacao = Boolean(u.pendenteVerificacao || u.statusVerificacao === 'em_verificacao');
+                    let badgeHtml = '<span class="status-badge status-ativo" style="font-size:10px;">EM PLANTÃO</span>';
+                    if (estaPausado) {
+                        badgeHtml = '<span class="status-badge" style="background:#eab308; color:#000; font-size:10px;">PAUSADO</span>';
+                    } else if (emVerificacao) {
+                        badgeHtml = '<span class="status-badge" style="background:#f59e0b; color:#000; font-size:10px; font-weight:800; box-shadow:0 0 8px rgba(245,158,11,0.6);">EM VERIFICAÇÃO</span>';
+                    }
 
                     container.innerHTML += `<div style="padding: 8px; margin-bottom: 6px; background: rgba(30, 41, 59, 0.8); border-radius: 8px; display: flex; justify-content: space-between; align-items: center;"><span>🪖 <b>${escapeHTML(u.nickname)}</b> <span style="color:#38bdf8;">(${escapeHTML(u.cargo)})</span> • <span style="color:#eab308;">${mins}m</span></span>${badgeHtml}</div>`;
                 });
@@ -5672,42 +5676,35 @@ function abrirModalProva() {
         }
         carregarPremiacaoTropaUI();
 
-        socket.on('alerta_limite_3h_turno', (dados) => {
+        socket.on('alerta_limite_1h_turno', (dados) => {
             if (dados && dados.nickname && dados.nickname.toLowerCase() === user.nickname.toLowerCase()) {
                 const boxAviso = document.getElementById('boxVerificacao3h');
-                if (boxAviso && !verificouContinuacao3h) boxAviso.style.display = 'block';
+                if (boxAviso) boxAviso.style.display = 'block';
 
                 const badgeRest = document.getElementById('badgeMinutosRestantes3h');
                 const textoDesc = document.getElementById('textoDescricao3h');
 
-                if (dados.congelado) {
-                    if (badgeRest) badgeRest.innerText = 'Congelado em 03:00:00 ⏸️';
-                    if (textoDesc) {
-                        textoDesc.innerHTML = 'O seu turno atingiu 3 horas e está <b>congelado em 03:00:00</b>. Seu tempo não foi apagado! Confirme abaixo para continuar contabilizando ou encerre com print de check-out.';
-                    }
-                } else if (badgeRest && dados.minutosRestantes !== undefined) {
-                    badgeRest.innerText = `~${dados.minutosRestantes} min para 3h`;
+                const minRest = dados.minutosRestantes !== undefined ? dados.minutosRestantes : 10;
+                if (badgeRest) badgeRest.innerText = `~${minRest} min para ${dados.ciclo || 1}h`;
+                if (textoDesc) {
+                    textoDesc.innerHTML = `Faltam aproximadamente <b>${minRest} minutos</b> para completar ${dados.ciclo || 1}h de turno. O seu turno <b>continua ativo normalmente</b> (não pausa e não zera). Confirme sua presença para manter o status regularizado.`;
                 }
 
-                dispararNotificacaoNativa('⚠️ Alerta: 3 Horas de Turno', {
-                    body: dados.congelado
-                        ? 'Seu turno está congelado em 03:00:00. Confirme para continuar ou finalize com print.'
-                        : 'Seu plantão está próximo de 3 horas. Confirme para prosseguir sem travar em 03:00:00.',
-                    tag: 'aviso_previo_3h_' + Date.now(),
+                dispararNotificacaoNativa('⏱️ Verificação de Presença (1h)', {
+                    body: `Faltam ~${minRest} minutos para completar ${dados.ciclo || 1}h de turno. Toque para confirmar presença.`,
+                    tag: 'aviso_1h_' + Date.now(),
                     url: '/dashboard.html'
                 });
+            }
+        });
 
-                if (!verificouContinuacao3h) {
-                    mostrarModalCustomizado(
-                        dados.congelado ? '⏸️ Turno Congelado em 3 Horas' : '⚠️ Turno Próximo de 3 Horas',
-                        dados.congelado
-                            ? 'O seu plantão atingiu 3 horas. Para evitar turnos afk sem confirmação, o tempo está <b>congelado em 03:00:00</b> (seu turno <b>não foi apagado</b>).<br><br>Deseja <b>continuar</b> o plantão agora?'
-                            : 'O seu plantão está atingindo 3 horas.<br><br>Se deseja <b>prosseguir além de 3 horas</b>, confirme a verificação de presença.',
-                        'confirmacao',
-                        () => {
-                            abrirModalVerificacao3h();
-                        }
-                    );
+        socket.on('alerta_limite_3h_turno', (dados) => {
+            if (dados && dados.nickname && dados.nickname.toLowerCase() === user.nickname.toLowerCase()) {
+                const boxAviso = document.getElementById('boxVerificacao3h');
+                if (boxAviso) boxAviso.style.display = 'block';
+                const badgeRest = document.getElementById('badgeMinutosRestantes3h');
+                if (badgeRest && dados.minutosRestantes !== undefined) {
+                    badgeRest.innerText = `~${dados.minutosRestantes} min para 3h`;
                 }
             }
         });
@@ -6087,7 +6084,7 @@ function abrirModalProva() {
                     btnCheckinEl.disabled = true;
                     btnCheckinEl.innerText = 'Turno Ativo';
                 }
-                if (avisoTempo) avisoTempo.innerHTML = '⏱️ Tempo mínimo: <b>30 minutos</b> • Ao atingir <b>3 horas</b>, o tempo congela até você confirmar para prosseguir.';
+                if (avisoTempo) avisoTempo.innerHTML = '⏱️ Tempo mínimo: <b>30 minutos</b> • Confirmação de presença a cada <b>1 hora</b> com aviso 10 minutos antes. O turno nunca pausa automaticamente.';
             } else if (estadoTurno === 'pausado') {
                 etapaEl.innerHTML = `Etapa: <b style="color: #38bdf8;">${info.nome}</b> • <b style="color: #eab308;">Turno pausado</b>`;
                 if (btnCheckinEl) {
@@ -6111,7 +6108,7 @@ function abrirModalProva() {
                         btnCheckinEl.disabled = false;
                         btnCheckinEl.innerText = 'Iniciar Turno (Check-in)';
                     }
-                    if (avisoTempo) avisoTempo.innerHTML = '⏱️ Tempo mínimo: <b>30 minutos</b> • Ao atingir <b>3 horas</b>, confirme para continuar contabilizando.';
+                    if (avisoTempo) avisoTempo.innerHTML = '⏱️ Horário regulamentar oficial (17h–02h). Mínimo de 30 min. Confirmação de 1 em 1 hora com aviso de 10 minutos antes.';
                 }
             }
             atualizarStatusSorteioUI();
@@ -6192,7 +6189,6 @@ async function abrirModalVerificacao3h() {
 
             if (estadoTurno === 'ativo' && timestampInicioServer) {
                 const agora = Date.now();
-                // Cálculo de milissegundos reais decorridos do trecho ativo (incluindo virada de dia/madrugada)
                 const inicioMs = Number(timestampInicioServer);
                 if (!isNaN(inicioMs) && agora > inicioMs) {
                     const decorrido = Math.floor((agora - inicioMs) / 1000);
@@ -6200,38 +6196,30 @@ async function abrirModalVerificacao3h() {
                 }
             }
 
-            // TRAVA OBRIGATÓRIA: se atingir ou passar de 3 horas (10.800s) sem confirmação, congela imediatamente em 10.800s
             const boxVerif = document.getElementById('boxVerificacao3h');
             const badgeRest = document.getElementById('badgeMinutosRestantes3h');
             const textoDesc = document.getElementById('textoDescricao3h');
 
-            if (estadoTurno === 'ativo' || estadoTurno === 'pausado') {
-                if (!verificouContinuacao3h) {
-                    if (total >= LIMITE_3H_SEGUNDOS) {
-                        total = LIMITE_3H_SEGUNDOS; // CONGELAMENTO IMEDIATO EM EXATAMENTE 03:00:00
+            if (estadoTurno === 'ativo') {
+                const cicloAtual = Math.max(1, Math.floor(total / 3600) + 1);
+                const segsFimCiclo = cicloAtual * 3600;
+                const segsAviso = segsFimCiclo - (10 * 60);
 
-                        if (boxVerif) boxVerif.style.display = 'block';
-                        if (badgeRest) badgeRest.innerText = 'Congelado em 03:00:00 ⏸️';
+                if (!verificouContinuacao3h && total >= segsAviso) {
+                    if (boxVerif) boxVerif.style.display = 'block';
+                    if (total < segsFimCiclo) {
+                        const minRestantes = Math.max(1, Math.ceil((segsFimCiclo - total) / 60));
+                        if (badgeRest) badgeRest.innerText = `Aviso Prévio (~${minRestantes} min)`;
                         if (textoDesc) {
-                            textoDesc.innerHTML = 'O seu turno atingiu 3 horas e está <b>congelado em 03:00:00</b>. Seu tempo não foi apagado! Confirme abaixo para prosseguir ou encerre com o Check-out.';
+                            textoDesc.innerHTML = `Faltam aproximadamente <b>${minRestantes} minutos</b> para completar ${cicloAtual}h de turno. O turno <b>continua ativo normalmente e não pausa</b>. Confirme presença para manter seu status regularizado.`;
                         }
-
-                        if (!jaAlertou3hClient) {
-                            jaAlertou3hClient = true;
-                            dispararNotificacaoNativa('⏸️ Turno congelado em 03:00:00', {
-                                body: 'Seu plantão atingiu 3 horas. Confirme para prosseguir.',
-                                tag: 'alerta_3h_congelado',
-                                url: '/dashboard.html'
-                            });
+                    } else {
+                        if (badgeRest) badgeRest.innerText = `Verificação Aberta (${cicloAtual}h)`;
+                        if (textoDesc) {
+                            textoDesc.innerHTML = `O seu turno completou <b>${cicloAtual}h</b>. Ele <b>continua ativo normalmente sem pausar e sem ser excluído</b>. Confirme sua presença para atualizar o ciclo.`;
                         }
-                    } else if (total >= AVISO_ANTECEDENCIA_SEGUNDOS_CLIENT) {
-                        if (boxVerif) boxVerif.style.display = 'block';
-                        const minRestantes = Math.max(1, Math.ceil((LIMITE_3H_SEGUNDOS - total) / 60));
-                        if (badgeRest) badgeRest.innerText = `~${minRestantes} min para 3h`;
-                    } else if (boxVerif) {
-                        boxVerif.style.display = 'none';
                     }
-                } else if (boxVerif) {
+                } else if (verificouContinuacao3h && boxVerif) {
                     boxVerif.style.display = 'none';
                 }
             } else if (boxVerif) {
