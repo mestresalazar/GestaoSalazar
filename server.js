@@ -50,9 +50,55 @@ const io = new Server(server, {
   }
 });
 
+// Compressão HTTP com fallback seguro
+try {
+    const compression = require('compression');
+    app.use(compression({
+        threshold: 1024,
+        filter: (req, res) => {
+            if (req.headers['x-no-compression']) return false;
+            return compression.filter(req, res);
+        }
+    }));
+} catch (eCompression) {
+    // Continua normalmente se o módulo opcional compression não estiver instalado
+}
+
 app.use(express.json({ limit: '50mb' }));
 app.use(express.urlencoded({ limit: '50mb', extended: true }));
 app.use(cors());
+
+// --- CACHE RÁPIDO EM MEMÓRIA COM INVALIDAÇÃO ---
+const _cacheMemoria = new Map();
+
+function obterCache(chave) {
+    const item = _cacheMemoria.get(chave);
+    if (!item) return null;
+    if (Date.now() > item.expiraEm) {
+        _cacheMemoria.delete(chave);
+        return null;
+    }
+    return item.dados;
+}
+
+function salvarCache(chave, dados, ttlSegundos = 20) {
+    _cacheMemoria.set(chave, {
+        dados,
+        expiraEm: Date.now() + (ttlSegundos * 1000)
+    });
+}
+
+function invalidarCache(padraoOuChave) {
+    if (!padraoOuChave) {
+        _cacheMemoria.clear();
+        return;
+    }
+    for (const k of _cacheMemoria.keys()) {
+        if (k.includes(padraoOuChave)) {
+            _cacheMemoria.delete(k);
+        }
+    }
+}
 
 // Limitador de requisições flexível em memória para evitar bloqueios 429 em cascata e vazamento de RAM
 const historicoRequisicoesIp = new Map();
@@ -1660,15 +1706,23 @@ const verificacoesSolicitadas1h = new Map();
 
 function obterCicloHoraAtual(segundosTotais) {
     const LIMITE_1H = 3600;
-    return Math.max(1, Math.floor(Number(segundosTotais || 0) / LIMITE_1H) + 1);
+    const segs = Number(segundosTotais || 0);
+    return Math.max(1, Math.floor((segs + 600) / LIMITE_1H));
 }
 
 function jaConfirmouCicloHora(membro, cicloHora) {
-    if (!membro || !Array.isArray(membro.comprovantesTurnoAtivo)) return false;
-    return membro.comprovantesTurnoAtivo.some(c => {
-        const tipo = String(c && c.tipo ? c.tipo : '');
-        return tipo.includes(`Ciclo ${cicloHora}h`) || tipo.includes(`Hora ${cicloHora}`) || tipo.includes('Verificação 1 Hora');
-    });
+    if (!membro) return false;
+    const cicloNum = Number(cicloHora || 1);
+    if (typeof membro.ultimoCicloConfirmado === 'number' && membro.ultimoCicloConfirmado >= cicloNum) {
+        return true;
+    }
+    if (Array.isArray(membro.comprovantesTurnoAtivo)) {
+        return membro.comprovantesTurnoAtivo.some(c => {
+            const tipo = String(c && c.tipo ? c.tipo : '');
+            return tipo.includes(`Ciclo ${cicloNum}h`) || tipo.includes(`Hora ${cicloNum}`) || tipo.includes(`(Ciclo ${cicloNum}h)`);
+        });
+    }
+    return false;
 }
 
 async function verificarFechamentoAutomaticoTurnos() {
@@ -1702,7 +1756,7 @@ async function verificarFechamentoAutomaticoTurnos() {
                 const chaveAviso = `${membro._id}_ciclo_${cicloAtual}`;
                 const jaConfirmou = jaConfirmouCicloHora(membro, cicloAtual);
 
-                // Disparo de aviso prévio com 10 minutos de antecedência
+                // Disparo de aviso prévio com 10 minutos de antecedência (ex: aos 50min, 1h50, etc.)
                 if (!jaConfirmou && segsTotais >= segsAviso10Min && segsTotais < segsFimCiclo) {
                     if (!avisosPrevios1hDisparados.has(chaveAviso)) {
                         avisosPrevios1hDisparados.set(chaveAviso, agoraMs);
@@ -1729,18 +1783,21 @@ async function verificarFechamentoAutomaticoTurnos() {
                     if (!membro.pendenteVerificacao) {
                         await User.updateOne({ _id: membro._id }, { $set: { pendenteVerificacao: true } });
                         membro.pendenteVerificacao = true;
+                        invalidarCache('plantao');
 
                         io.emit('operacional:turno_atualizado', {
                             nickname: membro.nickname.toLowerCase(),
                             estadoTurno: 'ativo',
                             emPlantao: true,
-                            pendenteVerificacao: true
+                            pendenteVerificacao: true,
+                            ciclo: cicloAtual
                         });
                         io.emit('atualizar_status_geral_tropa');
                     }
                 } else if (jaConfirmou && membro.pendenteVerificacao) {
                     await User.updateOne({ _id: membro._id }, { $set: { pendenteVerificacao: false } });
                     membro.pendenteVerificacao = false;
+                    invalidarCache('plantao');
                 }
             }
         }
@@ -2344,9 +2401,17 @@ app.get('/api/membro/historico/:nickname', async (req, res) => {
     try {
         const membro = await User.findOne(
             { nickname: new RegExp('^' + req.params.nickname + '$', 'i') },
-            'nickname cargo status emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva comprovantesTurnoAtivo historicoTurnos historicoPromocoes historicoSorteios caixaEntrada'
+            'nickname cargo status emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva comprovantesTurnoAtivo ultimoCicloConfirmado pendenteVerificacao historicoTurnos historicoPromocoes historicoSorteios caixaEntrada'
         ).lean();
         if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        let segsTotaisAtuais = Number(membro.segundosAcumulados || 0);
+        if (membro.estadoTurno === 'ativo' && membro.inicioPlantao) {
+            const dec = calcularSegundosValidosNoHorario(membro.inicioPlantao, Date.now());
+            if (dec > 0) segsTotaisAtuais += dec;
+        }
+        const cicloAtualMembro = obterCicloHoraAtual(segsTotaisAtuais);
+        const jaConfirmouCiclo = jaConfirmouCicloHora(membro, cicloAtualMembro);
 
         const ultimoTurno = membro.historicoTurnos && membro.historicoTurnos.length > 0
             ? membro.historicoTurnos[membro.historicoTurnos.length - 1]
@@ -2404,6 +2469,10 @@ app.get('/api/membro/historico/:nickname', async (req, res) => {
                 segundosAcumulados: membro.segundosAcumulados || 0,
                 fotoComprovanteAtiva: membro.fotoComprovanteAtiva || '',
                 comprovantesTurnoAtivo: membro.comprovantesTurnoAtivo || [],
+                ultimoCicloConfirmado: membro.ultimoCicloConfirmado || 0,
+                cicloAtual: cicloAtualMembro,
+                jaConfirmouCicloAtual: jaConfirmouCiclo,
+                pendenteVerificacao: !jaConfirmouCiclo && segsTotaisAtuais >= (cicloAtualMembro * 3600),
                 posicaoRanking: resumoRank.posicao,
                 totalHorasRanking: resumoRank.totalFormatado,
                 ultimoPlantao: ultimoTurno ? `Duração: ${ultimoTurno.duracao} em ${new Date(ultimoTurno.data).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}` : 'Nenhum plantão registado'
@@ -2744,7 +2813,7 @@ app.post('/api/membro/turno/verificacao-prosseguir', async (req, res) => {
             if (decorrido > 0) segsTotais += decorrido;
         }
 
-        const cicloAtual = Math.max(1, Math.floor(segsTotais / 3600) + 1);
+        const cicloAtual = obterCicloHoraAtual(segsTotais);
         const agoraConf = new Date();
         const comprovanteObj = {
             tipo: `Verificação 1 Hora (Ciclo ${cicloAtual}h)`,
@@ -2755,7 +2824,10 @@ app.post('/api/membro/turno/verificacao-prosseguir', async (req, res) => {
         await User.updateOne(
             { _id: membro._id },
             {
-                $set: { pendenteVerificacao: false },
+                $set: {
+                    pendenteVerificacao: false,
+                    ultimoCicloConfirmado: cicloAtual
+                },
                 $push: {
                     comprovantesTurnoAtivo: {
                         $each: [comprovanteObj],
@@ -2764,6 +2836,11 @@ app.post('/api/membro/turno/verificacao-prosseguir', async (req, res) => {
                 }
             }
         );
+
+        // Limpa maps de avisos e pendências em memória para este membro e ciclo
+        avisosPrevios1hDisparados.delete(`${membro._id}_ciclo_${cicloAtual}`);
+        verificacoesSolicitadas1h.delete(`${membro._id}_ciclo_${cicloAtual}`);
+        invalidarCache('plantao');
 
         _confirmacoesVerifEmCurso.delete(nickLimpo);
 
@@ -3274,8 +3351,13 @@ app.post('/api/admin/config/premiacao-tropa', async (req, res) => {
 
 app.get('/api/admin/config/missao-valor', async (req, res) => {
     try {
+        const cacheMissao = obterCache('cfg_missao_valor');
+        if (cacheMissao) return res.json(cacheMissao);
+
         const config = await ConfigSorteio.collection.findOne({ chave: 'valor_missao_diaria' });
-        res.json({ success: true, valor: config ? config.valor : 50000 });
+        const resp = { success: true, valor: config ? config.valor : 50000 };
+        salvarCache('cfg_missao_valor', resp, 60);
+        res.json(resp);
     } catch (e) {
         res.status(500).json({ success: false, message: 'Erro ao buscar configuração.' });
     }
@@ -3791,38 +3873,50 @@ app.get(['/api/membro/em-plantao', '/api/membro/em-plantao/:nickname'], async (r
     try {
         let nickname = req.params.nickname || req.query.nickname;
         if (!nickname) {
+            const emCache = obterCache('plantao_lista_geral');
+            if (emCache) return res.json(emCache);
+
             const membrosAtivos = await User.find(
-                { $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
-                'nickname cargo emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva pendenteVerificacao comprovantesTurnoAtivo'
-            ).lean();
+                { $or: [{ emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] }
+            ).select('nickname cargo emPlantao estadoTurno inicioPlantao segundosAcumulados pendenteVerificacao ultimoCicloConfirmado comprovantesTurnoAtivo').lean();
+
             const formatados = membrosAtivos.map(m => {
                 const segsBase = Number(m.segundosAcumulados || 0);
                 const decorrido = (m.estadoTurno === 'ativo' && m.inicioPlantao)
                     ? calcularSegundosValidosNoHorario(m.inicioPlantao, Date.now())
                     : 0;
                 const total = segsBase + decorrido;
-                const cicloAtual = Math.max(1, Math.floor(total / 3600) + 1);
-                const jaConf = Array.isArray(m.comprovantesTurnoAtivo) && m.comprovantesTurnoAtivo.some(c =>
-                    String(c && c.tipo ? c.tipo : '').includes(`Ciclo ${cicloAtual}h`) || String(c && c.tipo ? c.tipo : '').includes('Verificação 1 Hora')
-                );
-                const emVerif = !!m.pendenteVerificacao || (!jaConf && total >= 3600 && m.estadoTurno === 'ativo');
+                const cicloAtual = obterCicloHoraAtual(total);
+                const jaConf = jaConfirmouCicloHora(m, cicloAtual);
+                const emVerif = !jaConf && total >= (cicloAtual * 3600) && m.estadoTurno === 'ativo';
+
                 return {
-                    ...m,
+                    nickname: m.nickname,
+                    cargo: m.cargo || 'Privado',
+                    emPlantao: !!m.emPlantao,
+                    estadoTurno: m.estadoTurno || 'parado',
+                    inicioPlantao: m.inicioPlantao,
+                    segundosAcumulados: m.segundosAcumulados,
                     pendenteVerificacao: emVerif,
-                    statusVerificacao: emVerif ? 'em_verificacao' : (m.estadoTurno === 'pausado' ? 'pausado' : 'ativo')
+                    statusVerificacao: emVerif ? 'em_verificacao' : (m.estadoTurno === 'pausado' ? 'pausado' : 'ativo'),
+                    cicloAtual,
+                    jaConfirmouCicloAtual: jaConf
                 };
             });
-            return res.json({
+
+            const resposta = {
                 success: true,
                 emPlantao: formatados,
                 emPlantaoLista: formatados
-            });
+            };
+            salvarCache('plantao_lista_geral', resposta, 15);
+            return res.json(resposta);
         }
 
         const membro = await User.findOne(
-            { nickname: new RegExp('^' + nickname + '$', 'i') },
-            'emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva pendenteVerificacao comprovantesTurnoAtivo'
-        ).lean();
+            { nickname: new RegExp('^' + escaparRegex(nickname.trim()) + '$', 'i') }
+        ).select('emPlantao estadoTurno inicioPlantao segundosAcumulados pendenteVerificacao ultimoCicloConfirmado comprovantesTurnoAtivo').lean();
+
         if (!membro) {
             return res.json({ success: true, emPlantao: false, estadoTurno: 'parado', inicioPlantao: null, segundosAcumulados: 0 });
         }
@@ -3832,11 +3926,9 @@ app.get(['/api/membro/em-plantao', '/api/membro/em-plantao/:nickname'], async (r
             ? calcularSegundosValidosNoHorario(membro.inicioPlantao, Date.now())
             : 0;
         const total = segsBase + decorrido;
-        const cicloAtual = Math.max(1, Math.floor(total / 3600) + 1);
-        const jaConf = Array.isArray(membro.comprovantesTurnoAtivo) && membro.comprovantesTurnoAtivo.some(c =>
-            String(c && c.tipo ? c.tipo : '').includes(`Ciclo ${cicloAtual}h`) || String(c && c.tipo ? c.tipo : '').includes('Verificação 1 Hora')
-        );
-        const emVerif = !!membro.pendenteVerificacao || (!jaConf && total >= 3600 && membro.estadoTurno === 'ativo');
+        const cicloAtual = obterCicloHoraAtual(total);
+        const jaConf = jaConfirmouCicloHora(membro, cicloAtual);
+        const emVerif = !jaConf && total >= (cicloAtual * 3600) && membro.estadoTurno === 'ativo';
 
         res.json({
             success: true,
@@ -3844,9 +3936,10 @@ app.get(['/api/membro/em-plantao', '/api/membro/em-plantao/:nickname'], async (r
             estadoTurno: membro.estadoTurno || 'parado',
             inicioPlantao: membro.inicioPlantao || null,
             segundosAcumulados: membro.segundosAcumulados || 0,
-            fotoComprovanteAtiva: membro.fotoComprovanteAtiva || '',
             pendenteVerificacao: emVerif,
-            statusVerificacao: emVerif ? 'em_verificacao' : (membro.estadoTurno === 'pausado' ? 'pausado' : 'ativo')
+            statusVerificacao: emVerif ? 'em_verificacao' : (membro.estadoTurno === 'pausado' ? 'pausado' : 'ativo'),
+            cicloAtual,
+            jaConfirmouCicloAtual: jaConf
         });
     } catch (error) {
         res.status(500).json({ success: false, message: 'Erro ao verificar status de plantão.' });
@@ -3895,22 +3988,16 @@ app.get('/api/admin/membro/historico/:nickname', async (req, res) => {
 
 app.get('/api/admin/membros', async (req, res) => {
   try {
-    // Projeta turnos com slice reduzido e campos leves para evitar alocação de objetos pesados
-    const membros = await User.find(
-      {},
-      {
-        nickname: 1,
-        cargo: 1,
-        status: 1,
-        emPlantao: 1,
-        'historicoTurnos.duracao': 1,
-        'historicoTurnos.data': 1
-      }
-    ).lean();
+    const cacheEfetivo = obterCache('admin_membros_resumo');
+    if (cacheEfetivo) return res.json(cacheEfetivo);
+
+    const membros = await User.find({})
+      .select('nickname cargo status emPlantao historicoTurnos.duracao historicoTurnos.data')
+      .lean();
 
     const membrosFormatados = membros.map(m => {
       const turnosRaw = Array.isArray(m.historicoTurnos) ? m.historicoTurnos : [];
-      const turnos = turnosRaw.slice(-25);
+      const turnos = turnosRaw.slice(-20);
       const totalSegundosAcumulados = turnos.reduce((acc, t) => acc + converterDuracaoParaSegundos(t.duracao), 0);
       const totalHorasFormatado = converterSegundosParaDuracao(totalSegundosAcumulados);
 
@@ -3926,7 +4013,10 @@ app.get('/api/admin/membros', async (req, res) => {
           : (ultimoTurno && ultimoTurno.data ? `${ultimoTurno.duracao || '00:00:00'} (${new Date(ultimoTurno.data).toLocaleDateString()})` : 'Nenhum plantão registado')
       };
     });
-    res.json({ success: true, membros: membrosFormatados });
+
+    const resposta = { success: true, membros: membrosFormatados };
+    salvarCache('admin_membros_resumo', resposta, 20);
+    res.json(resposta);
   } catch (error) {
     res.status(500).json({ success: false, message: 'Erro ao carregar efetivo.' });
   }
@@ -4165,6 +4255,9 @@ app.delete('/api/admin/membro/:id', async (req, res) => {
 
 app.get('/api/admin/ranking/turnos', async (req, res) => {
     try {
+        const cacheRank = obterCache('ranking_turnos_top');
+        if (cacheRank) return res.json(cacheRank);
+
         let dataCorte = null;
         try {
             const configRanking = await ConfigSorteio.collection.findOne({ chave: 'config_ranking_semanal' });
@@ -4176,26 +4269,24 @@ app.get('/api/admin/ranking/turnos', async (req, res) => {
             console.warn("Aviso ao buscar data de reset do ranking:", eConfig.message);
         }
 
-        // Projeção dos membros com histórico de turnos ou em plantão ativo no momento
         const membros = await User.find(
-            { $or: [{ 'historicoTurnos.0': { $exists: true } }, { emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] },
-            {
-                nickname: 1,
-                cargo: 1,
-                emPlantao: 1,
-                estadoTurno: 1,
-                inicioPlantao: 1,
-                segundosAcumulados: 1,
-                'historicoTurnos._id': 1,
-                'historicoTurnos.duracao': 1,
-                'historicoTurnos.data': 1,
-                'historicoTurnos.inicioEm': 1,
-                'historicoTurnos.fimEm': 1,
-                'historicoTurnos.manual': 1,
-                'historicoTurnos.motivoEncerramento': 1,
-                'historicoTurnos.segundosTotais': 1
-            }
-        ).lean();
+            { $or: [{ 'historicoTurnos.0': { $exists: true } }, { emPlantao: true }, { estadoTurno: { $in: ['ativo', 'pausado'] } }] }
+        ).select({
+            nickname: 1,
+            cargo: 1,
+            emPlantao: 1,
+            estadoTurno: 1,
+            inicioPlantao: 1,
+            segundosAcumulados: 1,
+            'historicoTurnos._id': 1,
+            'historicoTurnos.duracao': 1,
+            'historicoTurnos.data': 1,
+            'historicoTurnos.inicioEm': 1,
+            'historicoTurnos.fimEm': 1,
+            'historicoTurnos.manual': 1,
+            'historicoTurnos.motivoEncerramento': 1,
+            'historicoTurnos.segundosTotais': 1
+        }).lean();
 
         const ranking = [];
         for (let i = 0; i < membros.length; i++) {
@@ -4282,7 +4373,9 @@ app.get('/api/admin/ranking/turnos', async (req, res) => {
 
         // Ordena por maior tempo válido acumulado e limita aos líderes da tropa
         ranking.sort((a, b) => b.totalSegundos - a.totalSegundos);
-        res.json({ success: true, ranking: ranking.slice(0, 10) });
+        const resultadoFinal = { success: true, ranking: ranking.slice(0, 10) };
+        salvarCache('ranking_turnos_top', resultadoFinal, 15);
+        res.json(resultadoFinal);
     } catch (error) {
         console.error("[RANKING_500_DEBUG] Erro ao processar GET /api/admin/ranking/turnos:", error && error.message, error && error.stack);
         res.status(500).json({ success: false, message: 'Erro ao carregar ranking de turnos: ' + (error && error.message ? error.message : error) });

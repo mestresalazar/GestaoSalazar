@@ -26,5 +26,7 @@ const BatePontoSchema = new mongoose.Schema({
 
 // Garante que o mesmo usuário não bata o ponto duas vezes na mesma etapa do mesmo dia
 BatePontoSchema.index({ usuario: 1, data: 1, etapa: 1 }, { unique: true });
+BatePontoSchema.index({ status: 1, emAndamento: 1 });
+BatePontoSchema.index({ data: 1, etapa: 1 });
 
 module.exports = mongoose.model('BatePonto', BatePontoSchema);

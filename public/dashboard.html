@@ -2768,15 +2768,21 @@
             }
         }
 
-        // Transição suave de splash screen
+        // Transição suave de splash screen e inicialização rápida paralela
         window.addEventListener('load', () => {
             const splash = document.getElementById('splashScreenDashboard');
             if (splash) {
                 setTimeout(() => {
                     splash.style.opacity = '0';
                     splash.style.visibility = 'hidden';
-                }, 300);
+                }, 200);
             }
+            // Carregamento inicial em lote paralelo não-bloqueante
+            Promise.allSettled([
+                sincronizarCarteiraEMissoes(),
+                atualizarFiscalizacaoServidor(),
+                carregarCaixaEntrada()
+            ]).catch(() => {});
         });
 
         function escapeHTML(str) {
@@ -4313,23 +4319,37 @@ async function carregarStatusPlantaoCoronel() {
         }
 
         async function sincronizarCarteiraEMissoes() {
-            await carregarValorMissaoDinamico();
             const cicloAtual = obterDataCicloOperacional();
-            document.getElementById('patenteAtualTexto').innerText = user.cargo || 'Soldado';
+            const patenteEl = document.getElementById('patenteAtualTexto');
+            if (patenteEl) patenteEl.innerText = user.cargo || 'Soldado';
+
+            // Executa em paralelo para evitar requisições encadeadas lentas
+            const [resCfg, resHist, resCart] = await Promise.allSettled([
+                fetch('/api/admin/config/missao-valor'),
+                fetch(`/api/membro/historico/${encodeURIComponent(user.nickname)}`),
+                fetch(`/api/membro/carteira/${encodeURIComponent(user.nickname)}?_=${Date.now()}`)
+            ]);
+
+            if (resCfg.status === 'fulfilled' && resCfg.value.ok) {
+                try {
+                    const dCfg = await resCfg.value.json();
+                    if (dCfg && dCfg.valor !== undefined) valorMissaoDinamicoServidor = Number(dCfg.valor);
+                } catch (e) {}
+            }
 
             const valorFormatadoDestaque = Number(valorMissaoDinamicoServidor).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-            document.getElementById('textoValorMissaoDestaque').innerText = valorFormatadoDestaque;
-            document.getElementById('textoDescricaoCarteira').innerHTML = `• Cada missão diária concluída com comprovante (print) gera <b>+${escapeHTML(valorFormatadoDestaque)}</b> na tua carteira digital.`;
+            const destaqueEl = document.getElementById('textoValorMissaoDestaque');
+            if (destaqueEl) destaqueEl.innerText = valorFormatadoDestaque;
+            const descCartEl = document.getElementById('textoDescricaoCarteira');
+            if (descCartEl) descCartEl.innerHTML = `• Cada missão diária concluída com comprovante (print) gera <b>+${escapeHTML(valorFormatadoDestaque)}</b> na tua carteira digital.`;
 
             const containerMissoes = document.getElementById('conteudoMissoesDiarias');
-
             let plantaoOkHoje = localStorage.getItem(`plantao_cumprido_${user.nickname}_${cicloAtual}`) === 'true';
             segundosHojeCiclo = 0;
 
-            try {
-                const resHist = await fetch(`/api/membro/historico/${encodeURIComponent(user.nickname)}`);
-                if (resHist.ok) {
-                    const dataHist = await resHist.json();
+            if (resHist.status === 'fulfilled' && resHist.value.ok) {
+                try {
+                    const dataHist = await resHist.value.json();
                     if (dataHist.success && Array.isArray(dataHist.historicoTurnos)) {
                         dataHist.historicoTurnos.forEach(t => {
                             const dt = new Date(t.data);
@@ -4344,26 +4364,25 @@ async function carregarStatusPlantaoCoronel() {
                         });
                         if (segundosHojeCiclo >= 1800) plantaoOkHoje = true;
                     }
-                }
-            } catch (e) {}
+                } catch (e) {}
+            }
 
             atualizarStatusSorteioUI();
 
             let saldoServidor = null;
             let servidorRespondeu = false;
             let extratoServidor = [];
-            try {
-                const res = await fetch(`/api/membro/carteira/${encodeURIComponent(user.nickname)}?_=${Date.now()}`);
-                if (res.ok) {
-                    const data = await res.json();
+            if (resCart.status === 'fulfilled' && resCart.value.ok) {
+                try {
+                    const data = await resCart.value.json();
                     if (data.success) {
                         servidorRespondeu = true;
                         if (typeof data.saldo === 'number') saldoServidor = data.saldo;
                         missoesServidorCache = Array.isArray(data.missoes) ? data.missoes : [];
                         extratoServidor = Array.isArray(data.extrato) ? data.extrato : [];
                     }
-                }
-            } catch (e) {}
+                } catch (e) {}
+            }
 
             // Atualiza extrato de bonificações na UI
             const containerExtrato = document.getElementById('listaExtratoCarteiraContainer');
@@ -5678,6 +5697,10 @@ function abrirModalProva() {
 
         socket.on('alerta_limite_1h_turno', (dados) => {
             if (dados && dados.nickname && dados.nickname.toLowerCase() === user.nickname.toLowerCase()) {
+                const cicloNum = Number(dados.ciclo || 1);
+                if (ultimoCicloConfirmadoClient >= cicloNum) return;
+
+                verificouContinuacao3h = false;
                 const boxAviso = document.getElementById('boxVerificacao3h');
                 if (boxAviso) boxAviso.style.display = 'block';
 
@@ -5685,14 +5708,14 @@ function abrirModalProva() {
                 const textoDesc = document.getElementById('textoDescricao3h');
 
                 const minRest = dados.minutosRestantes !== undefined ? dados.minutosRestantes : 10;
-                if (badgeRest) badgeRest.innerText = `~${minRest} min para ${dados.ciclo || 1}h`;
+                if (badgeRest) badgeRest.innerText = `~${minRest} min para ${cicloNum}h`;
                 if (textoDesc) {
-                    textoDesc.innerHTML = `Faltam aproximadamente <b>${minRest} minutos</b> para completar ${dados.ciclo || 1}h de turno. O seu turno <b>continua ativo normalmente</b> (não pausa e não zera). Confirme sua presença para manter o status regularizado.`;
+                    textoDesc.innerHTML = `Faltam aproximadamente <b>${minRest} minutos</b> para completar ${cicloNum}h de turno. O seu turno <b>continua ativo normalmente</b> (não pausa e não zera). Confirme sua presença para manter o status regularizado.`;
                 }
 
                 dispararNotificacaoNativa('⏱️ Verificação de Presença (1h)', {
-                    body: `Faltam ~${minRest} minutos para completar ${dados.ciclo || 1}h de turno. Toque para confirmar presença.`,
-                    tag: 'aviso_1h_' + Date.now(),
+                    body: `Faltam ~${minRest} minutos para completar ${cicloNum}h de turno. Toque para confirmar presença.`,
+                    tag: 'aviso_1h_' + cicloNum,
                     url: '/dashboard.html'
                 });
             }
@@ -5711,8 +5734,9 @@ function abrirModalProva() {
 
         socket.on('atualizar_estado_turno_usuario', (dados) => {
             if (dados && dados.nickname && dados.nickname.toLowerCase() === user.nickname.toLowerCase()) {
-                if (dados.verificacao3hConcluida) {
+                if (dados.verificacaoConcluida || dados.verificacao3hConcluida) {
                     verificouContinuacao3h = true;
+                    if (dados.ciclo) ultimoCicloConfirmadoClient = Number(dados.ciclo);
                     const boxAviso = document.getElementById('boxVerificacao3h');
                     if (boxAviso) boxAviso.style.display = 'none';
                 }
@@ -6056,10 +6080,11 @@ function abrirModalProva() {
 
         let timerInterval = null, estadoTurno = 'parado', segundosAcumuladosBase = 0, timestampInicioServer = null, fotoComprovanteBase64 = '';
         let processandoCheckin = false, processandoCheckout = false, verificouContinuacao3h = false;
+        let ultimoCicloConfirmadoClient = 0;
         let jaAlertou3hClient = false;
         const TEMPO_MINIMO_SEGUNDOS = 30 * 60;
-        const LIMITE_3H_SEGUNDOS = 3600; // 10.800 segundos / 03:00:00
-        const AVISO_ANTECEDENCIA_SEGUNDOS_CLIENT = 50 * 60; // 2h45m
+        const LIMITE_3H_SEGUNDOS = 3600; // Ciclos de 1 hora
+        const AVISO_ANTECEDENCIA_SEGUNDOS_CLIENT = 50 * 60; // 50 minutos
 
         function obterInfoEtapaHorarioBrasilia() {
             const comp = obterComponentesBrasilia(new Date());
@@ -6201,11 +6226,12 @@ async function abrirModalVerificacao3h() {
             const textoDesc = document.getElementById('textoDescricao3h');
 
             if (estadoTurno === 'ativo') {
-                const cicloAtual = Math.max(1, Math.floor(total / 3600) + 1);
+                const cicloAtual = Math.max(1, Math.floor((total + 600) / 3600));
                 const segsFimCiclo = cicloAtual * 3600;
                 const segsAviso = segsFimCiclo - (10 * 60);
+                const jaConfirmouEsteCiclo = (ultimoCicloConfirmadoClient >= cicloAtual) || verificouContinuacao3h;
 
-                if (!verificouContinuacao3h && total >= segsAviso) {
+                if (!jaConfirmouEsteCiclo && total >= segsAviso) {
                     if (boxVerif) boxVerif.style.display = 'block';
                     if (total < segsFimCiclo) {
                         const minRestantes = Math.max(1, Math.ceil((segsFimCiclo - total) / 60));
@@ -6219,7 +6245,7 @@ async function abrirModalVerificacao3h() {
                             textoDesc.innerHTML = `O seu turno completou <b>${cicloAtual}h</b>. Ele <b>continua ativo normalmente sem pausar e sem ser excluído</b>. Confirme sua presença para atualizar o ciclo.`;
                         }
                     }
-                } else if (verificouContinuacao3h && boxVerif) {
+                } else if (jaConfirmouEsteCiclo && boxVerif) {
                     boxVerif.style.display = 'none';
                 }
             } else if (boxVerif) {
@@ -6273,22 +6299,24 @@ async function abrirModalVerificacao3h() {
                             timestampInicioServer = null;
                         }
 
+                        ultimoCicloConfirmadoClient = Number(data.membro.ultimoCicloConfirmado || 0);
+                        verificouContinuacao3h = !!data.membro.jaConfirmouCicloAtual;
+
                         if (estadoTurno === 'ativo' || estadoTurno === 'pausado') {
                             fotoComprovanteBase64 = data.membro.fotoComprovanteAtiva || fotoComprovanteBase64;
-                            if (Array.isArray(data.membro.comprovantesTurnoAtivo)) {
-                                verificouContinuacao3h = data.membro.comprovantesTurnoAtivo.some(c => String(c.tipo || '').includes('3 Horas'));
-                            }
-                            // Salva backup local do turno ativo para persistência caso haja oscilação de rede
                             localStorage.setItem('backup_turno_' + user.nickname, JSON.stringify({
                                 estadoTurno,
                                 timestampInicioServer,
                                 segundosAcumuladosBase,
-                                fotoComprovanteBase64
+                                fotoComprovanteBase64,
+                                ultimoCicloConfirmadoClient,
+                                verificouContinuacao3h
                             }));
                         } else {
                             localStorage.removeItem('backup_turno_' + user.nickname);
                             fotoComprovanteBase64 = '';
                             verificouContinuacao3h = false;
+                            ultimoCicloConfirmadoClient = 0;
                             jaAlertou3hClient = false;
                         }
                     }
