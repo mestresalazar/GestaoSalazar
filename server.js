@@ -877,6 +877,27 @@ function ehCargoCoronelOuSuperior(cargo) {
 }
 
 // 1. Obter estado atual das 3 vagas e plantões de Coronel (à prova de falhas)
+function obterDataCriacaoConta(userDoc) {
+    if (!userDoc) return null;
+    const cand = userDoc.createdAt || userDoc.dataCriacao || userDoc.criadoEm;
+    if (cand && !isNaN(new Date(cand).getTime())) return new Date(cand);
+    if (userDoc._id && typeof userDoc._id.getTimestamp === "function") return userDoc._id.getTimestamp();
+    return null;
+}
+function obterDataConclusaoTurno(turnoDoc) {
+    if (!turnoDoc) return null;
+    const cand = turnoDoc.fimRealEm || (turnoDoc.relatorio && turnoDoc.relatorio.enviadoEm) || turnoDoc.fimPrevistoEm || turnoDoc.dataCriacao;
+    if (cand && !isNaN(new Date(cand).getTime())) return new Date(cand);
+    return null;
+}
+function contaCriadaAposConclusaoTurno(userDoc, turnoDoc) {
+    if (!turnoDoc || turnoDoc.status !== "concluido") return false;
+    const dataConta = obterDataCriacaoConta(userDoc);
+    const dataFim = obterDataConclusaoTurno(turnoDoc);
+    if (!dataConta || !dataFim) return false;
+    return dataConta.getTime() > dataFim.getTime();
+}
+
 app.get('/api/coronel/status', async (req, res) => {
     try {
         if (mongoose.connection.readyState !== 1) {
@@ -1314,6 +1335,14 @@ app.post('/api/coronel/avaliar', async (req, res) => {
             return res.status(404).json({ success: false, message: 'Plantão/vaga de coronel não encontrado.' });
         }
 
+        const membroAvaliador = await User.findOne({ nickname: new RegExp("^" + escaparRegex(String(nickname).trim()) + "$", "i") }).lean();
+        if (contaCriadaAposConclusaoTurno(membroAvaliador, turno)) {
+            return res.status(403).json({
+                success: false,
+                message: "Sua conta foi criada após o encerramento deste plantão de Coronel e não pode avaliá-lo."
+            });
+        }
+
         if ((turno.coronelNickname || '').toLowerCase().trim() === nickLimpo) {
             return res.status(400).json({ success: false, message: 'Você não pode avaliar o seu próprio plantão.' });
         }
@@ -1397,9 +1426,12 @@ app.get('/api/coronel/avaliacoes-pendentes/:nickname', async (req, res) => {
             fimRealEm: { $gte: new Date(janelaInicioMs), $lte: new Date(janelaFimMs) }
         }).sort({ vaga: 1, fimRealEm: -1 }).lean();
 
+        const membroAvaliador = await User.findOne({ nickname: new RegExp("^" + escaparRegex(String(nickname).trim()) + "$", "i") }).lean();
+
         // Filtra apenas vagas individuais que o membro ainda não avaliou e onde não é o Coronel
         const vagasPendentesIndividuais = turnosRodada
             .filter(t => {
+                if (contaCriadaAposConclusaoTurno(membroAvaliador, t)) return false;
                 const ehProprioCoronel = (t.coronelNickname || '').toLowerCase().trim() === nickLimpo;
                 if (ehProprioCoronel) return false;
                 const jaAvaliouEstaVaga = Array.isArray(t.avaliacoes) &&
