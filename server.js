@@ -3203,6 +3203,21 @@ app.put('/api/admin/membro/carteira/resetar/:id', async (req, res) => {
     }
 });
 
+// --- HIERARQUIA DE PATENTES E NORMALIZAÇÃO DE CARGOS ---
+const HIERARQUIA_OFICIAL = [
+    'Privado', 'Soldado',
+    '3º Sargento', '2º Sargento', '1º Sargento', 'Sargento',
+    '3º Tenente', '2º Tenente', '1º Tenente', 'Tenente',
+    '3º Major', '2º Major', '1º Major', 'Major',
+    'Coronel', 'Coronel All', 'General'
+];
+
+function normalizarCargoParaEscala(cargo) {
+    const c = String(cargo || 'Privado').trim();
+    const encontrado = HIERARQUIA_OFICIAL.find(p => p.toLowerCase() === c.toLowerCase());
+    return encontrado || c;
+}
+
 // --- ROTAS DE CONFIGURAÇÃO DE HORAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) ---
 async function obterConfigHorasProvas() {
     let config = await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' });
@@ -4623,27 +4638,205 @@ app.get('/api/membro/provas/status/:nickname', async (req, res) => {
     }
 });
 
-app.post('/api/membro/provas/submeter', async (req, res) => {
+app.get('/api/membro/provas/questoes', (req, res) => {
     try {
-        const { nickname, cargoAlvo, respostas } = req.body;
-        const membro = await User.findOne({ nickname: new RegExp('^' + nickname + '$', 'i') }, '_id cargo').lean();
+        const bancoQuestoes = [
+            { chave: "q1", pergunta: "Qual é a conduta correta ao iniciar turno operacional?", opcoes: { a: "Manter comunicação ativa e cumprir regras", b: "Ignorar protocolos", c: "Ausentar-se sem aviso" }, correta: "a" },
+            { chave: "q2", pergunta: "Ao surgir dúvida em ocorrência, o que fazer?", opcoes: { a: "Improvisar", b: "Consultar diretrizes ou superior responsável", c: "Abandonar o posto" }, correta: "b" },
+            { chave: "q3", pergunta: "Como manter a disciplina em subpatentes (3º, 2º e 1º grau)?", opcoes: { a: "Servir de exemplo e cumprir metas", b: "Ignorar ordens", c: "Faltar sem justificativa" }, correta: "a" },
+            { chave: "q4", pergunta: "Qual critério baseia promoções e avanços de grau?", opcoes: { a: "Horas, conduta, desempenho e aprovação", b: "Apenas pedido verbal", c: "Sorteio" }, correta: "a" },
+            { chave: "q5", pergunta: "Qual é o corte mínimo de aproveitamento no exame?", opcoes: { a: "70% de aproveitamento", b: "10% de aproveitamento", c: "Sem nota mínima" }, correta: "a" },
+            { chave: "q6", pergunta: "Conforme o Cap. 5.1, qual é o tempo máximo para se apresentar em formação?", opcoes: { a: "Exatamente 5 minutos", b: "15 minutos", c: "Sem limite" }, correta: "a" },
+            { chave: "q7", pergunta: "Como registrar corretamente ocorrências e plantões?", opcoes: { a: "Com dados reais e dentro do fluxo do sistema", b: "Com informações falsas", c: "Sem registro" }, correta: "a" },
+            { chave: "q8", pergunta: "Qual postura deve prevalecer no atendimento à tropa?", opcoes: { a: "Respeito, objetividade e clareza", b: "Hostilidade", c: "Omissão" }, correta: "a" },
+            { chave: "q9", pergunta: "Ao receber verificação de presença no turno, o que fazer?", opcoes: { a: "Confirmar dentro do tempo exigido", b: "Ignorar o aviso", c: "Fechar o navegador sem encerrar" }, correta: "a" },
+            { chave: "q10", pergunta: "Qual o horário regulamentar oficial do Exército?", opcoes: { a: "17h às 02h (horário de Brasília)", b: "08h às 12h apenas", c: "Qualquer hora aleatória" }, correta: "a" },
+            { chave: "q11", pergunta: "Em avaliação de grau avançado, o que se exige?", opcoes: { a: "Maior precisão técnica e liderança", b: "Menos atenção às regras", c: "Apenas presença passiva" }, correta: "a" },
+            { chave: "q12", pergunta: "Qual atitude evita falhas no encerramento de turno?", opcoes: { a: "Concluir o encerramento pelo botão oficial", b: "Fechar a aba abruptamente sempre", c: "Deixar pendente" }, correta: "a" }
+        ];
+
+        const selecionadas = bancoQuestoes.sort(() => Math.random() - 0.5).slice(0, 10).map((item, idx) => ({
+            ...item,
+            chave: "q" + (idx + 1),
+            numero: idx + 1
+        }));
+
+        const gabarito = {};
+        selecionadas.forEach(q => { gabarito[q.chave] = q.correta; });
+
+        res.json({
+            success: true,
+            questoes: selecionadas,
+            gabarito
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao gerar questões.' });
+    }
+});
+
+// --- ROTAS DE PROVA SEMANAL POR CARGO ---
+app.get('/api/membro/prova-semanal/status/:nickname', async (req, res) => {
+    try {
+        const { nickname } = req.params;
+        const configSemanal = await ConfigSorteio.collection.findOne({ chave: 'prova_semanal_ativa' });
+        if (!configSemanal || !configSemanal.ativa) {
+            return res.json({ success: true, ativa: false, respondida: true });
+        }
+
+        const nickLimpo = String(nickname || '').trim().toLowerCase();
+        const jaRespondeu = Array.isArray(configSemanal.respondidos) && configSemanal.respondidos.includes(nickLimpo);
+
+        res.json({
+            success: true,
+            ativa: true,
+            respondida: jaRespondeu,
+            prazoHoras: configSemanal.prazoHoras || 48,
+            cargoAlvo: configSemanal.cargo || 'Geral'
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao consultar status da prova semanal.' });
+    }
+});
+
+app.post('/api/membro/prova-semanal/submeter', async (req, res) => {
+    try {
+        const { nickname, respostas, gabaritoCliente } = req.body;
+        if (!nickname) return res.status(400).json({ success: false, message: 'Nickname obrigatório.' });
+
+        const membro = await User.findOne({ nickname: new RegExp('^' + escaparRegex(nickname.trim()) + '$', 'i') });
         if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
 
-        // Gabaritos oficiais com progressão exata de 3 a 4 perguntas por cargo:
-        // Sargento: 7 perguntas | Tenente: 11 perguntas (+4) | Major: 14 perguntas (+3) | Coronel: 18 perguntas (+4, prova suprema entre 15 e 20)
-        let gabarito = {};
-        const alvoNorm = String(cargoAlvo || '').toLowerCase();
-        if (alvoNorm.includes('tenente')) {
-            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c' });
-        } else if (alvoNorm.includes('major')) {
-            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c', q12: 'a', q13: 'b', q14: 'a' });
-        } else if (alvoNorm.includes('coronel')) {
-            gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c', q12: 'a', q13: 'b', q14: 'a', q15: 'a', q16: 'b', q17: 'a', q18: 'c' });
+        const gab = gabaritoCliente || {};
+        let acertos = 0;
+        let total = 0;
+
+        for (let i = 1; i <= 10; i++) {
+            const k = 'q' + i;
+            if (gab[k]) {
+                total++;
+                if (respostas && respostas[k] === gab[k]) acertos++;
+            }
         }
+        if (total === 0) total = 10;
+
+        const aprovado = (acertos / total) >= 0.7;
+        const nickLimpo = membro.nickname.toLowerCase().trim();
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'prova_semanal_ativa' },
+            { $addToSet: { respondidos: nickLimpo } },
+            { upsert: true }
+        );
+
+        if (!aprovado) {
+            const cargoAtual = normalizarCargoParaEscala(membro.cargo || 'Privado');
+            const idxAtual = HIERARQUIA_OFICIAL.indexOf(cargoAtual);
+            if (idxAtual > 0) {
+                const cargoRegredido = HIERARQUIA_OFICIAL[idxAtual - 1];
+                membro.cargo = cargoRegredido;
+                await membro.save();
+
+                await registarLogAdmin(
+                    'Sistema Prova Semanal',
+                    'Regressão de Cargo por Reprovação',
+                    `Operacional ${membro.nickname} regrediu de ${cargoAtual} para ${cargoRegredido} (${acertos}/${total} acertos).`
+                );
+            }
+        }
+
+        res.json({
+            success: true,
+            aprovado,
+            acertos,
+            total,
+            message: aprovado
+                ? `Parabéns! Obteve ${acertos}/${total} acertos e manteve sua patente regularizada!`
+                : `Obteve ${acertos}/${total} acertos (mínimo: 70%). Foi aplicada a regressão de 1 cargo conforme regulamento.`
+        });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao processar prova semanal.' });
+    }
+});
+
+app.post('/api/admin/prova-semanal/enviar', async (req, res) => {
+    try {
+        const { adminNickname, cargo, prazoHoras } = req.body;
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'prova_semanal_ativa' },
+            {
+                $set: {
+                    chave: 'prova_semanal_ativa',
+                    ativa: true,
+                    cargo: cargo || 'Todos',
+                    prazoHoras: prazoHoras || 48,
+                    respondidos: [],
+                    dataEnvio: new Date(),
+                    enviadoPor: adminNickname || 'Comando'
+                }
+            },
+            { upsert: true }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Enviou Prova Semanal', `Prova semanal aberta para o cargo ${cargo || 'Todos'}.`);
+        res.json({ success: true, message: 'Prova semanal enviada com sucesso!' });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao disparar prova semanal.' });
+    }
+});
+
+app.post('/api/admin/prova-semanal/encerrar-pendentes', async (req, res) => {
+    try {
+        const { adminNickname } = req.body;
+        const cfg = await ConfigSorteio.collection.findOne({ chave: 'prova_semanal_ativa' });
+        if (!cfg || !cfg.ativa) {
+            return res.json({ success: true, message: 'Nenhuma prova semanal ativa no momento.' });
+        }
+
+        const respondidos = Array.isArray(cfg.respondidos) ? cfg.respondidos : [];
+        const membros = await User.find({ status: 'ativo' }).select('nickname cargo').lean();
+
+        let totalRegredidos = 0;
+        for (const m of membros) {
+            const nickL = (m.nickname || '').toLowerCase().trim();
+            if (!respondidos.includes(nickL)) {
+                const cargoNorm = normalizarCargoParaEscala(m.cargo || 'Privado');
+                const idx = HIERARQUIA_OFICIAL.indexOf(cargoNorm);
+                if (idx > 0) {
+                    const novoC = HIERARQUIA_OFICIAL[idx - 1];
+                    await User.updateOne({ _id: m._id }, { $set: { cargo: novoC } });
+                    totalRegredidos++;
+                }
+            }
+        }
+
+        await ConfigSorteio.collection.updateOne(
+            { chave: 'prova_semanal_ativa' },
+            { $set: { ativa: false } }
+        );
+
+        io.emit('atualizar_status_geral_tropa');
+        await registarLogAdmin(adminNickname || 'Comando', 'Encerrou Prova Semanal', `${totalRegredidos} membros pendentes regrediram 1 cargo.`);
+        res.json({ success: true, message: `Prova encerrada. ${totalRegredidos} membro(s) inativo(s) regrediram 1 cargo.` });
+    } catch (e) {
+        res.status(500).json({ success: false, message: 'Erro ao encerrar pendentes de prova semanal.' });
+    }
+});
+
+app.post('/api/membro/provas/submeter', async (req, res) => {
+    try {
+        const { nickname, cargoAlvo, respostas, gabaritoCliente } = req.body;
+        const membro = await User.findOne({ nickname: new RegExp('^' + escaparRegex(nickname.trim()) + '$', 'i') });
+        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+
+        const gabarito = (gabaritoCliente && Object.keys(gabaritoCliente).length > 0)
+            ? gabaritoCliente
+            : { q1: 'a', q2: 'b', q3: 'a', q4: 'a', q5: 'a', q6: 'a', q7: 'a', q8: 'a', q9: 'a', q10: 'a' };
+
         let totalPerguntas = Object.keys(gabarito).length;
         let acertos = 0;
         for (const [chave, respEsperada] of Object.entries(gabarito)) {
-            if (respostas && String(respostas[chave]).toLowerCase() === respEsperada) {
+            if (respostas && String(respostas[chave]).toLowerCase() === String(respEsperada).toLowerCase()) {
                 acertos++;
             }
         }
@@ -4661,7 +4854,6 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
                 }
             );
 
-            // Notificação individual exclusiva de aprovação no exame
             await enviarNotificacaoMembro(membro._id, {
                 titulo: '🎉 Aprovado no Exame Oficial!',
                 mensagem: `Parabéns! Foste aprovado no exame e promovido a <b>${cargoAlvo}</b>!`,
@@ -4696,7 +4888,7 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
             });
 
             await registarLogAdmin(nickname, 'Reprovação em Exame', `Membro reprovado no exame para ${cargoAlvo}.`);
-            res.json({ success: true, aprovado: false, message: `Infelizmente obtiviste ${acertos}/${totalPerguntas} acertos. Cooldown de 24h ativado.` });
+            res.json({ success: true, aprovado: false, message: `Infelizmente obtiveste ${acertos}/${totalPerguntas} acertos. Cooldown de 24h ativado.` });
         }
     } catch (e) {
         res.status(500).json({ success: false, message: 'Erro interno ao processar prova.' });

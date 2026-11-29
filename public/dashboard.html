@@ -7477,7 +7477,9 @@ window.gerarProva10QuestoesVariaveis = async function (tituloProva, cargoAlvo, g
   async function verificarProvaSemanalAtivaMembro() {
     try {
       const nick = (typeof user !== "undefined" && user && user.nickname) || localStorage.getItem("nickname") || localStorage.getItem("membroNick") || "";
+      if (!nick) return;
       const r = await fetch("/api/membro/prova-semanal/status/" + encodeURIComponent(nick));
+      if (!r.ok) return;
       const d = await r.json();
       let banner = document.getElementById("bannerProvaSemanalMembro");
       if (d && d.success && d.ativa && !d.respondida) {

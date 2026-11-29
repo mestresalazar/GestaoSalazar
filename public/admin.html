@@ -2155,17 +2155,29 @@
             if (e.key === 'Enter') enviarMensagem();
         });
 
+        let _tentativasFalhaEstatisticas = 0;
         async function carregarEstatisticasMembros() {
             try {
-                const res = await fetch('/api/admin/estatisticas');
+                const res = await fetch('/api/admin/estatisticas?_=' + Date.now());
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
-                if (data.success) {
-                    document.getElementById('counterTotal').innerText = data.estatisticas.totalRegistados;
-                    document.getElementById('counterAtivos').innerText = data.estatisticas.ativos;
-                    document.getElementById('counterPendentes').innerText = data.estatisticas.pendentes;
-                    document.getElementById('counterPlantao').innerText = data.estatisticas.emPlantao;
+                if (data && data.success && data.estatisticas) {
+                    _tentativasFalhaEstatisticas = 0;
+                    const cTotal = document.getElementById('counterTotal');
+                    const cAtivos = document.getElementById('counterAtivos');
+                    const cPend = document.getElementById('counterPendentes');
+                    const cPlant = document.getElementById('counterPlantao');
+                    if (cTotal) cTotal.innerText = data.estatisticas.totalRegistados ?? 0;
+                    if (cAtivos) cAtivos.innerText = data.estatisticas.ativos ?? 0;
+                    if (cPend) cPend.innerText = data.estatisticas.pendentes ?? 0;
+                    if (cPlant) cPlant.innerText = data.estatisticas.emPlantao ?? 0;
                 }
-            } catch (e) {}
+            } catch (e) {
+                _tentativasFalhaEstatisticas++;
+                if (_tentativasFalhaEstatisticas <= 2) {
+                    setTimeout(carregarEstatisticasMembros, 3000);
+                }
+            }
         }
         carregarEstatisticasMembros();
 
@@ -2322,16 +2334,24 @@
             );
         }
 
+        let _tentativasFalhaEfetivo = 0;
         async function carregarEfetivo() {
             try {
-                const response = await fetch('/api/admin/membros');
+                const response = await fetch('/api/admin/membros?_=' + Date.now());
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
                 const data = await response.json();
-                if (data.success) {
+                if (data && data.success && Array.isArray(data.membros)) {
+                    _tentativasFalhaEfetivo = 0;
                     listaMembrosCache = data.membros;
                     renderizarTabelaEfetivo();
                     atualizarOpcoesSeletorBonificacao();
                 }
-            } catch (error) {}
+            } catch (error) {
+                _tentativasFalhaEfetivo++;
+                if (_tentativasFalhaEfetivo <= 2) {
+                    setTimeout(carregarEfetivo, 2500);
+                }
+            }
         }
 
         function renderizarTabelaEfetivo(membrosParaRenderizar = listaMembrosCache) {
