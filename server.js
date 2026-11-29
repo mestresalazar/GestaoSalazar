@@ -2496,7 +2496,7 @@ app.put('/api/membro/status-plantao', async (req, res) => {
         if (!nickname) return res.status(400).json({ success: false, message: 'Nickname obrigatório.' });
 
         const membroAtual = await User.findOne(
-            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i') },
+            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i')},
             'emPlantao estadoTurno inicioPlantao segundosAcumulados cargo fotoComprovanteAtiva'
         );
         if (!membroAtual) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
@@ -2710,7 +2710,7 @@ app.post('/api/membro/turno/verificacao-prosseguir', async (req, res) => {
         _confirmacoesVerifEmCurso.add(chaveLock);
 
         const membro = await User.findOne(
-            { nickname: new RegExp('^' + String(nickname).trim() + '
+            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i') } );
 // Endpoint mantido apenas para compatibilidade de rotas antigas
 app.post('/api/membro/turno/verificacao-hora', (req, res) => {
     res.json({
@@ -2726,7 +2726,7 @@ app.post('/api/membro/turno', async (req, res) => {
         if (!nickname) return res.status(400).json({ success: false, message: 'Nickname não fornecido.' });
 
         const membroDoc = await User.findOne(
-            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i') },
+            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i')},
             '_id nickname cargo emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva comprovantesTurnoAtivo'
         );
         if (!membroDoc) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
@@ -4421,7 +4421,6 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
         // Gabaritos oficiais com progressão exata de 3 a 4 perguntas por cargo:
         // Sargento: 7 perguntas | Tenente: 11 perguntas (+4) | Major: 14 perguntas (+3) | Coronel: 18 perguntas (+4, prova suprema entre 15 e 20)
         let gabarito = {};
-                let gabarito = { q1: 'b', q2: 'b', q3: 'c', q4: 'a', q5: 'b', q6: 'b', q7: 'a' };
         const alvoNorm = String(cargoAlvo || '').toLowerCase();
         if (alvoNorm.includes('tenente')) {
             gabarito = Object.assign({}, gabarito, { q8: 'a', q9: 'b', q10: 'a', q11: 'c' });
@@ -5026,9 +5025,7 @@ const PORT = process.env.PORT || 10000;
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`Servidor rodando na porta ${PORT} 🚀`);
 });
-, 'i') },
             '_id nickname emPlantao estadoTurno inicioPlantao segundosAcumulados comprovantesTurnoAtivo'
-        );
 
         if (!membro || (!membro.emPlantao && membro.estadoTurno === 'parado')) {
             return res.status(400).json({ success: false, message: 'Nenhum plantão ativo encontrado para validar.' });
@@ -5127,7 +5124,7 @@ app.post('/api/membro/turno', async (req, res) => {
         if (!nickname) return res.status(400).json({ success: false, message: 'Nickname não fornecido.' });
 
         const membroDoc = await User.findOne(
-            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i') },
+            { nickname: new RegExp('^' + String(nickname).trim() + '$', 'i')},
             '_id nickname cargo emPlantao estadoTurno inicioPlantao segundosAcumulados fotoComprovanteAtiva comprovantesTurnoAtivo'
         );
         if (!membroDoc) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
@@ -6842,7 +6839,6 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
 
         // Gabaritos oficiais com progressão exata de 3 a 4 perguntas por cargo:
         // Sargento: 7 perguntas | Tenente: 11 perguntas (+4) | Major: 14 perguntas (+3) | Coronel: 18 perguntas (+4, prova suprema entre 15 e 20)
-        let gabarito = {};
         if (cargoAlvo === 'Sargento') {
             gabarito = {
                 q1: 'b', // 5 minutos de formação
