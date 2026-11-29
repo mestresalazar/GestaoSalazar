@@ -808,32 +808,31 @@
                     </div>
                 </div>
 
-                <!-- CONFIGURAR HORAS EXIGIDAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) -->
-                <div class="card" style="border: 2px dashed #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.05), rgba(15, 23, 42, 0.85));">
-                    <h3 style="color: #c084fc; border-color: rgba(168, 85, 247, 0.3);">🎓 Horas Exigidas para Exames de Patente</h3>
-                    <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Defina o total de horas de plantão necessárias para desbloquear os exames oficiais:</p>
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 10px; margin-bottom: 12px;">
-                        <div>
-                            <label style="font-size: 11px; color: #38bdf8; font-weight: bold; display: block; margin-bottom: 4px;">Sargento (Horas)</label>
-                            <input type="number" id="inputHorasSargento" placeholder="10" min="1" class="search-input-box" style="margin-bottom: 0;">
-                        </div>
-                        <div>
-                            <label style="font-size: 11px; color: #f59e0b; font-weight: bold; display: block; margin-bottom: 4px;">Tenente (Horas)</label>
-                            <input type="number" id="inputHorasTenente" placeholder="30" min="1" class="search-input-box" style="margin-bottom: 0;">
-                        </div>
-                        <div>
-                            <label style="font-size: 11px; color: #f87171; font-weight: bold; display: block; margin-bottom: 4px;">Major (Horas)</label>
-                            <input type="number" id="inputHorasMajor" placeholder="50" min="1" class="search-input-box" style="margin-bottom: 0;">
-                        </div>
-                        <div>
-                            <label style="font-size: 11px; color: #ef4444; font-weight: bold; display: block; margin-bottom: 4px;">👑 Coronel (Horas)</label>
-                            <input type="number" id="inputHorasCoronel" placeholder="100" min="1" class="search-input-box" style="margin-bottom: 0;">
-                        </div>
-                    </div>
-                    <button class="btn-action" style="background: linear-gradient(135deg, #a855f7, #7e22ce); color: #fff; width: 100%; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="salvarHorasProvasAdmin()">💾 Salvar Horas de Prova</button>
-                </div>
+                <!-- CONFIGURAR HORAS EXIGIDAS PARA PROVAS (SUBPATENTES E CARGOS) -->
+<div class="card" style="border: 2px dashed #a855f7; background: linear-gradient(145deg, rgba(168, 85, 247, 0.06), rgba(15, 23, 42, 0.88));">
+    <h3 style="color: #c084fc; border-color: rgba(168, 85, 247, 0.3);">🎓 Horas Exigidas para Exames & Prova Semanal</h3>
+    <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Defina as horas mínimas por grau/patente e gerencie a <b>Prova Semanal por Cargo</b> (corte de <b>70%</b>; quem não responder ou ficar abaixo regride <b>1 cargo</b>):</p>
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; margin-bottom: 12px;">
+        <div><label style="font-size:11px;color:#38bdf8;font-weight:bold;display:block;margin-bottom:4px;">3º Sargento (h)</label><input type="number" id="inputHoras3Sargento" placeholder="8" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#38bdf8;font-weight:bold;display:block;margin-bottom:4px;">2º Sargento (h)</label><input type="number" id="inputHoras2Sargento" placeholder="10" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#38bdf8;font-weight:bold;display:block;margin-bottom:4px;">1º Sargento (h)</label><input type="number" id="inputHoras1Sargento" placeholder="12" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#fbbf24;font-weight:bold;display:block;margin-bottom:4px;">3º Tenente (h)</label><input type="number" id="inputHoras3Tenente" placeholder="20" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#fbbf24;font-weight:bold;display:block;margin-bottom:4px;">2º Tenente (h)</label><input type="number" id="inputHoras2Tenente" placeholder="25" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#fbbf24;font-weight:bold;display:block;margin-bottom:4px;">1º Tenente (h)</label><input type="number" id="inputHoras1Tenente" placeholder="30" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#f59e0b;font-weight:bold;display:block;margin-bottom:4px;">3º Major (h)</label><input type="number" id="inputHoras3Major" placeholder="40" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#f59e0b;font-weight:bold;display:block;margin-bottom:4px;">2º Major (h)</label><input type="number" id="inputHoras2Major" placeholder="45" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#f59e0b;font-weight:bold;display:block;margin-bottom:4px;">1º Major (h)</label><input type="number" id="inputHoras1Major" placeholder="50" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <div><label style="font-size:11px;color:#ef4444;font-weight:bold;display:block;margin-bottom:4px;">👑 Coronel (h)</label><input type="number" id="inputHorasCoronel" placeholder="100" min="0" class="search-input-box" style="margin-bottom:0;"></div>
+        <input type="hidden" id="inputHorasSargento" value="10"><input type="hidden" id="inputHorasTenente" value="30"><input type="hidden" id="inputHorasMajor" value="50">
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap;">
+        <button class="btn-action" style="background: linear-gradient(135deg, #a855f7, #7e22ce); color: #fff; flex: 1; min-width: 180px; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="salvarHorasProvasAdmin()">💾 Salvar Horas de Prova</button>
+        <button class="btn-action btn-aprovar" style="flex: 1; min-width: 180px; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="enviarProvaSemanalTodosAdmin()">📨 Enviar Prova Semanal por Cargo</button>
+        <button class="btn-action btn-demitir" style="flex: 1; min-width: 180px; padding: 11px; font-weight: bold; border-radius: 10px;" onclick="encerrarPendentesProvaSemanalAdmin()">📉 Regredir Pendentes (-1 Cargo)</button>
+    </div>
+</div>
 
-                <!-- CONFIGURAR VALORES DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) -->
+<!-- CONFIGURAR VALORES DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) -->
                 <div class="card" style="border: 2px dashed #eab308; background: linear-gradient(145deg, rgba(234, 179, 8, 0.05), rgba(15, 23, 42, 0.85));">
                     <h3 style="color: #fde047; border-color: rgba(234, 179, 8, 0.3);">🏆 Premiação da Tropa (17h às 02h)</h3>
                     <p style="color: #e2e8f0; margin-bottom: 12px; font-size: 13px;">Configure os valores pagos aos três primeiros colocados no horário regulamentar:</p>
@@ -3750,5 +3749,88 @@ async function carregarStatusCoroneisAdm() {
             }
         }, 30000);
     </script>
+<script>
+(function () {
+  const CARGOS_COMPLETOS = [
+    "Privado", "Soldado",
+    "3º Sargento", "2º Sargento", "1º Sargento",
+    "3º Tenente", "2º Tenente", "1º Tenente",
+    "3º Major", "2º Major", "1º Major",
+    "Coronel", "Coronel All", "General"
+  ];
+  function injetarCargosEmSelects() {
+    document.querySelectorAll("select").forEach((sel) => {
+      const txt = sel.innerHTML || "";
+      if (/Soldado/i.test(txt) && /General/i.test(txt) && !txt.includes("3º Sargento")) {
+        const atual = sel.value;
+        sel.innerHTML = CARGOS_COMPLETOS.map(c => `<option value="${c}">${c}</option>`).join("");
+        if (atual && CARGOS_COMPLETOS.includes(atual)) sel.value = atual;
+      }
+    });
+  }
+  async function sincronizarHorasAdminComSubpatentes() {
+    try {
+      const r = await fetch("/api/admin/config/provas-horas");
+      const d = await r.json();
+      const h = d.horas || d || {};
+      const map = {
+        inputHoras3Sargento: "3º sargento",
+        inputHoras2Sargento: "2º sargento",
+        inputHoras1Sargento: "1º sargento",
+        inputHoras3Tenente: "3º tenente",
+        inputHoras2Tenente: "2º tenente",
+        inputHoras1Tenente: "1º tenente",
+        inputHoras3Major: "3º major",
+        inputHoras2Major: "2º major",
+        inputHoras1Major: "1º major",
+        inputHorasCoronel: "coronel"
+      };
+      Object.entries(map).forEach(([id, k]) => {
+        const el = document.getElementById(id);
+        if (el && h[k] !== undefined) el.value = h[k];
+      });
+    } catch (e) {}
+  }
+  const origSalvar = window.salvarHorasProvasAdmin;
+  window.salvarHorasProvasAdmin = async function () {
+    const payload = {
+      adminNickname: (typeof user !== "undefined" && user && user.nickname) || "Mestre",
+      "3º sargento": Number(document.getElementById("inputHoras3Sargento")?.value ?? 8),
+      "2º sargento": Number(document.getElementById("inputHoras2Sargento")?.value ?? 10),
+      "1º sargento": Number(document.getElementById("inputHoras1Sargento")?.value ?? 12),
+      "3º tenente": Number(document.getElementById("inputHoras3Tenente")?.value ?? 20),
+      "2º tenente": Number(document.getElementById("inputHoras2Tenente")?.value ?? 25),
+      "1º tenente": Number(document.getElementById("inputHoras1Tenente")?.value ?? 30),
+      "3º major": Number(document.getElementById("inputHoras3Major")?.value ?? 40),
+      "2º major": Number(document.getElementById("inputHoras2Major")?.value ?? 45),
+      "1º major": Number(document.getElementById("inputHoras1Major")?.value ?? 50),
+      coronel: Number(document.getElementById("inputHorasCoronel")?.value ?? 100),
+      sargento: Number(document.getElementById("inputHoras1Sargento")?.value ?? 12),
+      tenente: Number(document.getElementById("inputHoras1Tenente")?.value ?? 30),
+      major: Number(document.getElementById("inputHoras1Major")?.value ?? 50)
+    };
+    try {
+      const r = await fetch("/api/admin/config/provas-horas", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const d = await r.json();
+      if (typeof mostrarModalCustomizado === "function") mostrarModalCustomizado(d.success ? "Sucesso" : "Erro", d.message || "Horas salvas.");
+    } catch (e) { if (typeof origSalvar === "function") origSalvar(); }
+  };
+  window.enviarProvaSemanalTodosAdmin = async function () {
+    const r = await fetch("/api/admin/prova-semanal/enviar", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adminNickname: (typeof user !== "undefined" && user && user.nickname) || "Mestre", prazoHoras: 48 }) });
+    const d = await r.json();
+    if (typeof mostrarModalCustomizado === "function") mostrarModalCustomizado(d.success ? "Prova Semanal Enviada" : "Erro", d.message || "Falha ao enviar.");
+  };
+  window.encerrarPendentesProvaSemanalAdmin = async function () {
+    const r = await fetch("/api/admin/prova-semanal/encerrar-pendentes", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ adminNickname: (typeof user !== "undefined" && user && user.nickname) || "Mestre" }) });
+    const d = await r.json();
+    if (typeof mostrarModalCustomizado === "function") mostrarModalCustomizado(d.success ? "Regressão Concluída" : "Erro", d.message || "Falha ao processar.");
+    if (typeof carregarEfetivo === "function") carregarEfetivo();
+  };
+  const obs = new MutationObserver(() => injetarCargosEmSelects());
+  obs.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  injetarCargosEmSelects();
+  sincronizarHorasAdminComSubpatentes();
+})();
+</script>
 </body>
 </html>

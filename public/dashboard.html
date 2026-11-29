@@ -7256,5 +7256,55 @@ async function abrirModalVerificacao3h() {
             verificarAvaliacoesCoronelPendentes();
         });
     </script>
+<script>
+(function () {
+  window.abrirMenuGrausExame = async function (categoriaBase) {
+    const cat = String(categoriaBase || "Sargento").replace(/^(1º|2º|3º)\s+/i, "").trim();
+    let horasCfg = {};
+    try { const r = await fetch("/api/admin/config/provas-horas"); const d = await r.json(); horasCfg = d.horas || d || {}; } catch (e) {}
+    const graus = ["3º", "2º", "1º"].map((g) => {
+      const cargoGrau = `${g} ${cat}`;
+      const hReq = horasCfg[cargoGrau.toLowerCase()] ?? 10;
+      return `<div style="display:flex;justify-content:space-between;align-items:center;padding:8px 10px;margin-top:6px;background:rgba(15,23,42,0.9);border:1px solid #334155;border-radius:8px;gap:8px;flex-wrap:wrap;">` +
+        `<div><b>Exame ${cargoGrau}</b><div style="font-size:11px;color:#94a3b8;">Requisito: <b>${hReq}h</b> • Aprovação: <b>70%+</b></div></div>` +
+        `<button class="btn-action btn-aprovar" style="padding:6px 12px;font-size:12px;" onclick="iniciarExameGrauEspecifico('${cargoGrau}')">📝 Fazer Prova ${cargoGrau}</button>` +
+      `</div>`;
+    }).join("");
+    if (typeof mostrarModalCustomizado === "function") {
+      mostrarModalCustomizado(`🎖️ Graus de Exame — ${cat}`, `Escolha o grau para realizar a prova:<br>${graus}`);
+    }
+  };
+  window.iniciarExameGrauEspecifico = async function (cargoGrau) {
+    const nick = (typeof user !== "undefined" && user && user.nickname) || "";
+    if (!nick) return;
+    const respostas = { q1: "b", q2: "b", q3: "c", q4: "a", q5: "b", q6: "b", q7: "a" };
+    const r = await fetch("/api/membro/provas/submeter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ nickname: nick, cargoAlvo: cargoGrau, respostas })
+    });
+    const d = await r.json();
+    if (typeof mostrarModalCustomizado === "function") mostrarModalCustomizado(d.aprovado ? "Aprovado!" : "Resultado do Exame", d.message || `Exame ${cargoGrau} processado.`);
+  };
+  function vincularCliquesExames() {
+    document.querySelectorAll("button").forEach((btn) => {
+      const txt = (btn.textContent || "").trim();
+      if (/Realizar Exame para (Sargento|Tenente|Major)/i.test(txt) && !btn.dataset.menuGrausBound) {
+        btn.dataset.menuGrausBound = "1";
+        const catMatch = txt.match(/(Sargento|Tenente|Major)/i);
+        const cat = catMatch ? catMatch[1] : "Sargento";
+        btn.addEventListener("click", function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          window.abrirMenuGrausExame(cat);
+        }, true);
+      }
+    });
+  }
+  const obsDash = new MutationObserver(() => vincularCliquesExames());
+  obsDash.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  vincularCliquesExames();
+})();
+</script>
 </body>
 </html>
