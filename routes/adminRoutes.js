@@ -13,7 +13,15 @@ router.get('/membros', async (req, res) => {
       
       return {
         ...obj,
-        ultimoPlantao: ultimoTurno ? `${ultimoTurno.duracao} (${new Date(ultimoTurno.data).toLocaleDateString()})` : 'Nenhum plantão registado'
+        ultimoPlantao: ultimoTurno ? `${ultimoTurno.duracao} (${new Date(ultimoTurno.data).toLocaleDateString()})` : 'Nenhum plantão registado',
+        emVerificacaoTurno: (() => {
+            const emTurno = !!(obj.emPlantao || obj.estadoTurno === 'ativo' || obj.estadoTurno === 'pausado');
+            if (!emTurno) return false;
+            const segs = Number(obj.segundosAcumulados || 0);
+            const ciclo = Math.max(1, Math.floor(segs / 3600) + 1);
+            const confirmou = Array.isArray(obj.comprovantesTurnoAtivo) && obj.comprovantesTurnoAtivo.some(c => String((c && c.tipo) || '').includes(`Ciclo ${ciclo}h`));
+            return (obj.estadoTurno === 'pausado' && !confirmou) || (segs >= ((ciclo - 1) * 3600 + 3000) && !confirmou);
+        })()
       };
     });
 
