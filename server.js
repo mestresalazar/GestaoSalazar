@@ -2963,7 +2963,7 @@ app.post('/api/membro/turno', async (req, res) => {
 
         // Só aponta pausa real se houve suspensão efetiva registrada no estado
         const diferencaPausaSegundos = Math.max(0, intervaloSegs - segundosFinais);
-        const houvePausaReal = diferencaPausaSegundos > 60 && membroDoc.segundosAcumulados > 0;
+        const houvePausaReal = membroDoc.estadoTurno === 'pausado' && diferencaPausaSegundos > 60 && Number(membroDoc.segundosAcumulados || 0) > 0;
         const pausaTexto = houvePausaReal ? converterSegundosParaDuracao(diferencaPausaSegundos) : '00:00:00';
 
         const novoTurno = {
