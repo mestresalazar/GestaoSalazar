@@ -6781,10 +6781,10 @@ async function abrirModalVerificacao3h() {
                                 const intervaloFormatado = intervaloObj ? intervaloObj.formatado : duracaoStr;
                                 const rankPos = t.posicaoRanking || posicaoGeral;
                                 const segsDurCard = Number(t.segundosTotais) || converterDuracaoParaSegundos(duracaoStr);
+                                const resultanteSemana = t.horasSemanaResultanteFormatado || t.totalAcumuladoFormatado || duracaoStr;
                                 const segsResCard = converterDuracaoParaSegundos(resultanteSemana);
                                 const anteriorSemana = t.horasSemanaAnterioresFormatado || (segsResCard >= segsDurCard ? converterSegundosParaDuracao(segsResCard - segsDurCard) : '00:00:00');
-                                const resultanteSemana = t.horasSemanaResultanteFormatado || t.totalAcumuladoFormatado || duracaoStr;
-                                const pausaFormat = t.ajustePausaFormatado || (intervaloObj && intervaloObj.segundos > converterDuracaoParaSegundos(duracaoStr) + 30 ? converterSegundosParaDuracao(intervaloObj.segundos - converterDuracaoParaSegundos(duracaoStr)) : null);
+                                const pausaFormat = (t.ajustePausaFormatado && t.ajustePausaFormatado !== '00:00:00') ? t.ajustePausaFormatado : null;
 
                                 return `
                                     <div style="background: rgba(15, 23, 42, 0.85); border: 1px solid ${ehManual ? 'rgba(234, 179, 8, 0.4)' : 'rgba(56, 189, 248, 0.25)'}; border-radius: 12px; padding: 12px 14px; box-shadow: 0 4px 12px rgba(0,0,0,0.5);">

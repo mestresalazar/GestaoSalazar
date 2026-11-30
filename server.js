@@ -1825,15 +1825,17 @@ async function verificarFechamentoAutomaticoTurnos() {
                     const comprovanteFinal = membro.fotoComprovanteAtiva || 'Fechamento Automático (Limite 02:00)';
                     const comprovantesLista = Array.isArray(membro.comprovantesTurnoAtivo) ? membro.comprovantesTurnoAtivo : [];
                     const resumoRank = await obterPosicaoEResumoRanking(membro.nickname);
+                    const dataInicioAuto = membro.inicioPlantao ? new Date(membro.inicioPlantao) : new Date(limite02hMs - (segundosTotais * 1000));
 
                     const novoTurno = {
                         data: new Date(limite02hMs),
-                        inicioEm: membro.inicioPlantao || new Date(limite02hMs - (segundosTotais * 1000)),
+                        inicioEm: dataInicioAuto,
                         fimEm: new Date(limite02hMs),
                         duracao: duracaoFormatada,
                         segundosTotais: segundosTotais,
                         posicaoRanking: resumoRank.posicao,
                         totalAcumuladoFormatado: resumoRank.totalFormatado,
+                        ajustePausaFormatado: '00:00:00',
                         motivoEncerramento: 'Fechamento Automático às 02:05 (Limite 02:00 Brasília)',
                         fotoComprovante: comprovanteFinal,
                         comprovantesVerificacao: comprovantesLista
@@ -2935,28 +2937,12 @@ app.post('/api/membro/turno', async (req, res) => {
             segundosFinais = segundosCliente;
         }
 
-        // REGRA DE CONGELAMENTO EM 3 HORAS (10.800 SEGUNDOS) ATÉ CONFIRMAÇÃO:
-        // Se a verificação foi confirmada, conta todo o tempo ativo real sem teto de 3h.
-        // Se não foi confirmada, trava rigorosamente em no máximo 10.800s (03:00:00).
-        const LIMITE_3H_SEGUNDOS = 3 * 3600;
-        const comprovantesRecebidos = Array.isArray(comprovantesVerificacao) ? comprovantesVerificacao : [];
-        const comprovantesBanco = Array.isArray(membroDoc.comprovantesTurnoAtivo) ? membroDoc.comprovantesTurnoAtivo : [];
-        const teveVerificacao3h = comprovantesRecebidos.some(c => String(c.tipo || '').includes('3 Horas')) ||
-            comprovantesBanco.some(c => String(c.tipo || '').includes('3 Horas'));
-
-        if (segundosFinais >= LIMITE_3H_SEGUNDOS && !teveVerificacao3h) {
-            segundosFinais = LIMITE_3H_SEGUNDOS;
-        }
-
         if (segundosFinais < 5) {
             segundosFinais = 5;
         }
 
-        // Se dataInicioReal estiver ausente/inválida, for posterior ao fim ou o intervalo bruto for menor que o tempo homologado (ex.: pausa/retomada), alinha pelo tempo real executado
-        const intervaloBrutoSegs = (dataInicioReal && !isNaN(dataInicioReal.getTime()))
-            ? Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000)
-            : 0;
-        if (!dataInicioReal || isNaN(dataInicioReal.getTime()) || dataInicioReal.getTime() >= agoraServidor.getTime() || intervaloBrutoSegs < segundosFinais) {
+        // Determina o início real do plantão preservando o momento exato de entrada
+        if (!dataInicioReal || isNaN(dataInicioReal.getTime()) || dataInicioReal.getTime() >= agoraServidor.getTime()) {
             dataInicioReal = new Date(agoraServidor.getTime() - (segundosFinais * 1000));
         }
 
@@ -2972,11 +2958,13 @@ app.post('/api/membro/turno', async (req, res) => {
         // Calcula a posição no ranking e o total resultante após a homologação
         const resumoRank = await obterPosicaoEResumoRanking(nickname);
 
-        const intervaloSegs = Math.max(0, Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000));
+        const intervaloSegs = Math.max(segundosFinais, Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000));
         const intervaloFormatado = converterSegundosParaDuracao(intervaloSegs);
 
+        // Só aponta pausa real se houve suspensão efetiva registrada no estado
         const diferencaPausaSegundos = Math.max(0, intervaloSegs - segundosFinais);
-        const pausaTexto = diferencaPausaSegundos > 30 ? converterSegundosParaDuracao(diferencaPausaSegundos) : '00:00:00';
+        const houvePausaReal = diferencaPausaSegundos > 60 && membroDoc.segundosAcumulados > 0;
+        const pausaTexto = houvePausaReal ? converterSegundosParaDuracao(diferencaPausaSegundos) : '00:00:00';
 
         const novoTurno = {
             data: agoraServidor,
