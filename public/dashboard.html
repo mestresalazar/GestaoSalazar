@@ -7478,7 +7478,7 @@ window.gerarProva10QuestoesVariaveis = async function (tituloProva, cargoAlvo, g
     try {
       const nick = (typeof user !== "undefined" && user && user.nickname) || localStorage.getItem("nickname") || localStorage.getItem("membroNick") || "";
       if (!nick) return;
-      const r = await fetch("/api/membro/prova-semanal/status/" + encodeURIComponent(nick)).catch(() => null);
+      const r = await fetch(`/api/membro/prova-semanal/status/${encodeURIComponent(nick)}`).catch(() => null);
       if (!r || !r.ok) return;
       const d = await r.json().catch(() => null);
       if (!d || !d.success) return;

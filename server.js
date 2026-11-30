@@ -4567,13 +4567,19 @@ app.post('/api/admin/mestre/adicionar-tempo', async (req, res) => {
     }
 });
 
-app.get('/api/membro/provas/status/:nickname', async (req, res) => {
+app.get(['/api/membro/provas/status', '/api/membro/provas/status/:nickname'], async (req, res) => {
     try {
+        const nickParam = req.params.nickname || req.query.nickname;
+        if (!nickParam) {
+            return res.json({ success: true, catalogoProvas: [], totalHoras: 0, cargoAtual: 'Privado' });
+        }
         const membro = await User.findOne(
-            { nickname: new RegExp('^' + req.params.nickname + '$', 'i') },
+            { nickname: new RegExp('^' + escaparRegex(nickParam.trim()) + '$', 'i') },
             'cargo cooldownProvaAte historicoTurnos.duracao historicoTurnos.data historicoTurnos.manual'
         ).lean();
-        if (!membro) return res.status(404).json({ success: false, message: 'Membro não encontrado.' });
+        if (!membro) {
+            return res.json({ success: true, catalogoProvas: [], totalHoras: 0, cargoAtual: 'Privado' });
+        }
 
         let horasRestantesCooldown = 0;
         let bloqueadoPorCooldown = false;
