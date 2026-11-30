@@ -4675,15 +4675,19 @@ app.get('/api/membro/provas/questoes', (req, res) => {
 });
 
 // --- ROTAS DE PROVA SEMANAL POR CARGO ---
-app.get('/api/membro/prova-semanal/status/:nickname', async (req, res) => {
+app.get(['/api/membro/prova-semanal/status', '/api/membro/prova-semanal/status/:nickname'], async (req, res) => {
     try {
-        const { nickname } = req.params;
+        const nickname = req.params.nickname || req.query.nickname || '';
+        if (!nickname) {
+            return res.json({ success: true, ativa: false, respondida: true });
+        }
+
         const configSemanal = await ConfigSorteio.collection.findOne({ chave: 'prova_semanal_ativa' });
         if (!configSemanal || !configSemanal.ativa) {
             return res.json({ success: true, ativa: false, respondida: true });
         }
 
-        const nickLimpo = String(nickname || '').trim().toLowerCase();
+        const nickLimpo = String(nickname).trim().toLowerCase();
         const jaRespondeu = Array.isArray(configSemanal.respondidos) && configSemanal.respondidos.includes(nickLimpo);
 
         res.json({
