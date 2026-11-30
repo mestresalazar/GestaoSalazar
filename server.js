@@ -3834,6 +3834,9 @@ app.get('/api/admin/membro/historico-completo/:id', async (req, res) => {
             const intervaloMs = Math.max(0, fimTurno.getTime() - inicioTurno.getTime());
             const intervaloSegs = Math.floor(intervaloMs / 1000);
             const pausaSegs = Math.max(0, intervaloSegs - duracaoSegundos);
+            const pausaTextoAdm = (t.ajustePausaFormatado && t.ajustePausaFormatado !== '00:00:00')
+                ? t.ajustePausaFormatado
+                : ((t.manual || pausaSegs <= 60) ? '00:00:00' : converterSegundosParaDuracao(pausaSegs));
 
             return {
                 _id: t._id ? String(t._id) : `t_${idx}_${Date.now()}`,
@@ -3846,7 +3849,7 @@ app.get('/api/admin/membro/historico-completo/:id', async (req, res) => {
                 horasSemanaResultanteFormatado: converterSegundosParaDuracao(resultanteSemanaSegs),
                 totalAcumuladoFormatado: converterSegundosParaDuracao(resultanteSemanaSegs),
                 posicaoRanking: t.posicaoRanking || resumoRank.posicao,
-                ajustePausaFormatado: t.ajustePausaFormatado || (pausaSegs > 30 ? converterSegundosParaDuracao(pausaSegs) : '00:00:00'),
+                ajustePausaFormatado: pausaTextoAdm,
                 motivoEncerramento: t.motivoEncerramento || (ehManual ? 'Injeção Manual' : 'Concluído'),
                 fotoComprovante: t.fotoComprovante || '',
                 comprovantesVerificacao: Array.isArray(t.comprovantesVerificacao) ? t.comprovantesVerificacao : [],
