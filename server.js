@@ -4905,6 +4905,11 @@ app.post('/api/membro/provas/submeter', async (req, res) => {
     }
 });
 
+const PORT = process.env.PORT || 10000;
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`Servidor rodando na porta ${PORT} 🚀`);
+});
+
 async function obterConfigSorteio() {
     let config = await ConfigSorteio.collection.findOne({ chave: 'sorteio_ativo' });
     if (!config) {
