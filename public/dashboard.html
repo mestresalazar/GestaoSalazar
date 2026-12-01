@@ -6231,23 +6231,7 @@ async function abrirModalVerificacao3h() {
                 const segsAviso = segsFimCiclo - (10 * 60);
                 const jaConfirmouEsteCiclo = (ultimoCicloConfirmadoClient >= cicloAtual) || verificouContinuacao3h;
 
-                if (!jaConfirmouEsteCiclo && total >= segsAviso) {
-                    if (boxVerif) boxVerif.style.display = 'block';
-                    if (total < segsFimCiclo) {
-                        const minRestantes = Math.max(1, Math.ceil((segsFimCiclo - total) / 60));
-                        if (badgeRest) badgeRest.innerText = `Aviso Prévio (~${minRestantes} min)`;
-                        if (textoDesc) {
-                            textoDesc.innerHTML = `Faltam aproximadamente <b>${minRestantes} minutos</b> para completar ${cicloAtual}h de turno. O turno <b>continua ativo normalmente e não pausa</b>. Confirme presença para manter seu status regularizado.`;
-                        }
-                    } else {
-                        if (badgeRest) badgeRest.innerText = `Verificação Aberta (${cicloAtual}h)`;
-                        if (textoDesc) {
-                            textoDesc.innerHTML = `O seu turno completou <b>${cicloAtual}h</b>. Ele <b>continua ativo normalmente sem pausar e sem ser excluído</b>. Confirme sua presença para atualizar o ciclo.`;
-                        }
-                    }
-                } else if (jaConfirmouEsteCiclo && boxVerif) {
-                    boxVerif.style.display = 'none';
-                }
+                if (boxVerif) boxVerif.style.display = 'none';
             } else if (boxVerif) {
                 boxVerif.style.display = 'none';
             }
@@ -6398,11 +6382,6 @@ async function abrirModalVerificacao3h() {
             const infoHorario = obterInfoEtapaHorarioBrasilia();
             if (!infoHorario.permitido) {
                 mostrarModalCustomizado('Horário Bloqueado', 'Plantões só podem ser iniciados no horário regulamentar: das <b>17:00 até às 02:00</b> da madrugada (horário oficial de Brasília).');
-                return;
-            }
-
-            if (!fotoComprovanteBase64) {
-                mostrarModalCustomizado('Atenção', 'Anexe o print do jogo comprovando a sua entrada no turno antes de fazer o Check-in!');
                 return;
             }
 
@@ -6564,11 +6543,6 @@ async function abrirModalVerificacao3h() {
                         mostrarModalCustomizado('Plantão Descartado', 'O plantão de duração inferior a 30 minutos foi descartado com sucesso.');
                     }
                 );
-                return;
-            }
-
-            if (!fotoComprovanteBase64) {
-                mostrarModalCustomizado('Atenção', 'Anexe o print comprovando o turno antes de finalizar!');
                 return;
             }
 
