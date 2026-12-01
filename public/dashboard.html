@@ -1426,10 +1426,9 @@
                     </button>
                 </div>
 
-                <div style="margin-top: 18px;">
-                    <label style="font-size: 13px; color: #e2e8f0; font-weight: 500;">Anexar Print do Jogo (1 para Iniciar e 1 para Finalizar)</label>
-                    <input type="file" id="fotoComprovante" accept="image/*" style="width: 100%; padding: 10px; margin-top: 6px; background: rgba(7, 13, 22, 0.7); border: 1px solid rgba(56, 189, 248, 0.3); border-radius: 10px; color: white; font-size: 13px;" onchange="converterFotoLocal(this)">
-                    <div id="statusAnexo" style="font-size: 12px; color: #22c55e; margin-top: 6px;"></div>
+                                <div style="display: none;">
+                    <input type="file" id="fotoComprovante" accept="image/*" onchange="converterFotoLocal(this)">
+                    <div id="statusAnexo"></div>
                 </div>
 
                 <button class="btn-action" id="btnCheckin" onclick="fazerCheckin()">Iniciar Turno (Check-in)</button>
@@ -6109,14 +6108,14 @@ function abrirModalProva() {
                     btnCheckinEl.disabled = true;
                     btnCheckinEl.innerText = 'Turno Ativo';
                 }
-                if (avisoTempo) avisoTempo.innerHTML = '⏱️ Tempo mínimo: <b>30 minutos</b> • Confirmação de presença a cada <b>1 hora</b> com aviso 10 minutos antes. O turno nunca pausa automaticamente.';
+                if (avisoTempo) avisoTempo.innerHTML = '⏱️ Horário regulamentar oficial (17h–02h). Mínimo de 30 min. Turno livre sem print e sem confirmação de ciclo.';
             } else if (estadoTurno === 'pausado') {
                 etapaEl.innerHTML = `Etapa: <b style="color: #38bdf8;">${info.nome}</b> • <b style="color: #eab308;">Turno pausado</b>`;
                 if (btnCheckinEl) {
                     btnCheckinEl.disabled = true;
                     btnCheckinEl.innerText = 'Turno em Pausa';
                 }
-                if (avisoTempo) avisoTempo.innerHTML = '⏱️ Turno pausado. Clique em Retomar para continuar.';
+                if (avisoTempo) avisoTempo.innerHTML = '⏱️ Horário regulamentar oficial (17h–02h). Mínimo de 30 min. Turno livre sem print e sem confirmação de ciclo.';
             } else {
                 if (!info.permitido) {
                     etapaEl.innerHTML = `Etapa: <b style="color: #ef4444;">${info.nome}</b> • <span style="color: #f87171; font-weight: bold;">Início Bloqueado</span>`;
@@ -6133,7 +6132,7 @@ function abrirModalProva() {
                         btnCheckinEl.disabled = false;
                         btnCheckinEl.innerText = 'Iniciar Turno (Check-in)';
                     }
-                    if (avisoTempo) avisoTempo.innerHTML = '⏱️ Horário regulamentar oficial (17h–02h). Mínimo de 30 min. Confirmação de 1 em 1 hora com aviso de 10 minutos antes.';
+                    if (avisoTempo) avisoTempo.innerHTML = '⏱️ Horário regulamentar oficial (17h–02h). Mínimo de 30 min. Turno livre sem print e sem confirmação de ciclo.';
                 }
             }
             atualizarStatusSorteioUI();
