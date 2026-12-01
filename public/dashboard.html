@@ -6586,7 +6586,14 @@ async function abrirModalVerificacao3h() {
                     verificarProgressoProvas();
                     carregarRanking();
 
-                    mostrarModalCustomizado('Turno Registado!', `Turno de <b>${duracaoTxt}</b> validado e registado no sistema Salazar!`);
+                    const duracaoConfirmada = (data.turno && data.turno.duracao) ? data.turno.duracao : duracaoTxt;
+                    if (typeof abrirHistorico === 'function') {
+                        const modalHist = document.getElementById('modalHistorico');
+                        if (modalHist && modalHist.style.display === 'flex') {
+                            abrirHistorico();
+                        }
+                    }
+                    mostrarModalCustomizado('Turno Registado!', `Turno de <b>${duracaoConfirmada}</b> validado e registado no sistema Salazar!`);
                 } else if (data.jaFinalizado) {
                     // Turno já havia sido encerrado e salvo pelo fechamento automático/expirado
                     processandoCheckout = false;

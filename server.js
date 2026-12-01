@@ -2917,32 +2917,46 @@ app.post('/api/membro/turno', async (req, res) => {
         }
 
         // Validação estrita: cálculo no servidor pela diferença real de timestamps em America/Sao_Paulo
-        let segundosValidosServidor = Number(membroDoc.segundosAcumulados || 0);
-        if (membroDoc.estadoTurno === 'ativo' && membroDoc.inicioPlantao) {
-            const decorridoJanela = calcularSegundosValidosNoHorario(membroDoc.inicioPlantao, agoraServidor.getTime());
-            if (decorridoJanela > 0) segundosValidosServidor += decorridoJanela;
-        }
-
         let segundosCliente = parseInt(segundosTotais, 10) || 0;
         if (segundosCliente <= 0 && duracao) {
             segundosCliente = converterDuracaoParaSegundos(duracao);
         }
 
-        // Blindagem contra manipulação ou horas infladas: prevalece a apuração estrita dos timestamps no servidor
-        let segundosFinais = segundosValidosServidor;
-        if (segundosCliente > 0 && segundosValidosServidor > 0) {
-            // Permite no máximo pequena oscilação de 15 segundos decorrente de latência de rede
-            segundosFinais = Math.min(segundosCliente, segundosValidosServidor + 15);
-        } else if (segundosValidosServidor <= 0 && segundosCliente > 0) {
-            segundosFinais = segundosCliente;
+        let segundosServidor = Number(membroDoc.segundosAcumulados || 0);
+        if (membroDoc.estadoTurno === 'ativo' && dataInicioReal && !isNaN(dataInicioReal.getTime())) {
+            const decorridoTrecho = Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000);
+            if (decorridoTrecho > 0) segundosServidor += decorridoTrecho;
         }
 
-        if (segundosFinais < 5) {
+        let segundosFinais = 0;
+        if (dataInicioReal && !isNaN(dataInicioReal.getTime()) && dataInicioReal.getTime() < agoraServidor.getTime()) {
+            const intervaloRealSegs = Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000);
+            if (segundosCliente > 0 && segundosServidor > 0) {
+                segundosFinais = Math.max(segundosCliente, segundosServidor);
+            } else if (segundosCliente > 0) {
+                segundosFinais = segundosCliente;
+            } else if (segundosServidor > 0) {
+                segundosFinais = segundosServidor;
+            } else {
+                segundosFinais = intervaloRealSegs;
+            }
+            if (intervaloRealSegs > 0 && segundosFinais > intervaloRealSegs + 30) {
+                segundosFinais = intervaloRealSegs;
+            }
+        } else {
+            segundosFinais = segundosCliente > 0 ? segundosCliente : segundosServidor;
+        }
+
+        if (!segundosFinais || segundosFinais < 5) {
             segundosFinais = 5;
         }
 
-        // Determina o início real do plantão preservando o momento exato de entrada
         if (!dataInicioReal || isNaN(dataInicioReal.getTime()) || dataInicioReal.getTime() >= agoraServidor.getTime()) {
+            dataInicioReal = new Date(agoraServidor.getTime() - (segundosFinais * 1000));
+        }
+
+        const diferencaInicioFimSegs = Math.floor((agoraServidor.getTime() - dataInicioReal.getTime()) / 1000);
+        if (segundosFinais >= 60 && diferencaInicioFimSegs < segundosFinais - 10) {
             dataInicioReal = new Date(agoraServidor.getTime() - (segundosFinais * 1000));
         }
 
