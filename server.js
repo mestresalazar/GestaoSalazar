@@ -4699,6 +4699,7 @@ app.get(['/api/membro/provas/status', '/api/membro/provas/status/:nickname'], as
             { cargoAlvo: 'Coronel', categoriaBase: 'Coronel', grau: 'Supremo', hKey: 'coronel', padrao: 100, dif: 'Nível Máximo (100 Horas)', desc: 'Avaliação suprema do comando, autoridade disciplinar, limite de 8 líderes e plantões de 3h.' }
         ];
 
+        const docCfgProvas = await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' });
         const catalogoProvas = etapasCatalogo.map(et => {
             const grauNum = String(et.grau || '').replace(/[^1-3]/g, '');
             const catLow = String(et.categoriaBase || '').toLowerCase();
@@ -4718,7 +4719,7 @@ app.get(['/api/membro/provas/status', '/api/membro/provas/status/:nickname'], as
                 }
             }
             const chaveAlvoNorm = normChaveGrau(et.cargoAlvo);
-            const gMapa = extrairHorasPorGrau(await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' }));
+            const gMapa = extrairHorasPorGrau(docCfgProvas);
             const horasExigidas = Number(gMapa[chaveAlvoNorm] ?? et.padrao);
             const idxAlvo = HIERARQUIA_OFICIAL.indexOf(et.cargoAlvo);
             const liberada = totalHoras >= horasExigidas && idxAtual >= (idxAlvo - 1);
