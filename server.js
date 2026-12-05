@@ -4666,7 +4666,24 @@ app.get(['/api/membro/provas/status', '/api/membro/provas/status/:nickname'], as
         ];
 
         const catalogoProvas = etapasCatalogo.map(et => {
-            const horasExigidas = Number(configHoras[et.hKey] ?? configHoras[et.categoriaBase.toLowerCase()] ?? et.padrao);
+            const grauNum = String(et.grau || '').replace(/[^1-3]/g, '');
+            const catLow = String(et.categoriaBase || '').toLowerCase();
+            const candidatos = [
+                et.hKey,
+                `${grauNum}? ${catLow}`,
+                `${grauNum}? ${catLow}`,
+                `${grauNum}?? ${catLow}`,
+                `${grauNum}?? ${catLow}`,
+                catLow === 'coronel' ? 'coronel' : null
+            ].filter(Boolean);
+            let valorGrau = null;
+            for (const c of candidatos) {
+                if (configHoras && configHoras[c] !== undefined && configHoras[c] !== null && configHoras[c] !== '') {
+                    const n = Number(configHoras[c]);
+                    if (Number.isFinite(n) && n > 0) { valorGrau = n; break; }
+                }
+            }
+            const horasExigidas = valorGrau !== null ? valorGrau : et.padrao;
             const idxAlvo = HIERARQUIA_OFICIAL.indexOf(et.cargoAlvo);
             const liberada = totalHoras >= horasExigidas && idxAtual >= (idxAlvo - 1);
             return {
