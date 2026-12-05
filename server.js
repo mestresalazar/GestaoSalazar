@@ -4597,8 +4597,13 @@ app.get(['/api/membro/provas/status', '/api/membro/provas/status/:nickname'], as
             }
         }
 
-        const turnosValidos = (membro.historicoTurnos || []).filter(t => turnoEstaNoHorarioPermitido(t));
-        const totalSegundos = turnosValidos.reduce((acc, t) => acc + converterDuracaoParaSegundos(t.duracao), 0);
+        const turnosHistorico = Array.isArray(membro.historicoTurnos) ? membro.historicoTurnos : [];
+        const totalSegundos = turnosHistorico.reduce((acc, t) => {
+            if (!t) return acc;
+            const segsDiretos = Number(t.segundosTotais || 0);
+            if (segsDiretos > 0) return acc + segsDiretos;
+            return acc + converterDuracaoParaSegundos(t.duracao);
+        }, 0);
         const totalHoras = Number((totalSegundos / 3600).toFixed(1));
 
         const configHoras = await obterConfigHorasProvas();
