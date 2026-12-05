@@ -3373,7 +3373,6 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
         console.error("Erro ao salvar horas das provas:", e);
         res.status(500).json({ success: false, message: 'Erro ao salvar horas de provas.' });
     }
-);
         res.json({
             success: true,
             primeiro: config && typeof config.primeiro === 'number' ? config.primeiro : 25000,
