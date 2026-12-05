@@ -3221,49 +3221,77 @@ function normalizarCargoParaEscala(cargo) {
 }
 
 // --- ROTAS DE CONFIGURAÇÃO DE HORAS PARA PROVAS (SARGENTO, TENENTE, MAJOR) ---
-async function obterConfigHorasProvas() {
-    let config = await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' });
-    const lerNum = (obj, chave, fallback) => {
-        if (!obj) return fallback;
-        const val = Number(obj[chave]);
-        return Number.isFinite(val) && val > 0 ? val : fallback;
+function normChaveGrau(str) {
+    return String(str || '')
+        .toLowerCase()
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+}
+
+function extrairHorasPorGrau(doc) {
+    const mapaNorm = {};
+    if (doc && typeof doc === 'object') {
+        for (const [k, v] of Object.entries(doc)) {
+            const n = Number(v);
+            if (Number.isFinite(n) && n > 0) {
+                mapaNorm[normChaveGrau(k)] = n;
+            }
+        }
+    }
+    const padroes = {
+        '3 sargento': 8,
+        '2 sargento': 10,
+        '1 sargento': 12,
+        '3 tenente': 20,
+        '2 tenente': 25,
+        '1 tenente': 30,
+        '3 major': 40,
+        '2 major': 45,
+        '1 major': 50,
+        'coronel': 100
     };
+    const out = {};
+    for (const [chaveLimpa, padrao] of Object.entries(padroes)) {
+        out[chaveLimpa] = mapaNorm[chaveLimpa] ?? padrao;
+    }
+    return out;
+}
 
-    const sargBase = lerNum(config, 'sargento', 10);
-    const tenBase = lerNum(config, 'tenente', 30);
-    const majBase = lerNum(config, 'major', 50);
-    const corBase = lerNum(config, 'coronel', 100);
-
+async function obterConfigHorasProvas() {
+    const config = await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' });
+    const g = extrairHorasPorGrau(config);
     return {
-        '3? sargento': lerNum(config, '3? sargento', lerNum(config, '3? sargento', sargBase)),
-        '2? sargento': lerNum(config, '2? sargento', lerNum(config, '2? sargento', sargBase)),
-        '1? sargento': lerNum(config, '1? sargento', lerNum(config, '1? sargento', sargBase)),
-        '3? tenente': lerNum(config, '3? tenente', lerNum(config, '3? tenente', tenBase)),
-        '2? tenente': lerNum(config, '2? tenente', lerNum(config, '2? tenente', tenBase)),
-        '1? tenente': lerNum(config, '1? tenente', lerNum(config, '1? tenente', tenBase)),
-        '3? major': lerNum(config, '3? major', lerNum(config, '3? major', majBase)),
-        '2? major': lerNum(config, '2? major', lerNum(config, '2? major', majBase)),
-        '1? major': lerNum(config, '1? major', lerNum(config, '1? major', majBase)),
-        sargento: sargBase,
-        tenente: tenBase,
-        major: majBase,
-        coronel: corBase
+        '3? sargento': g['3 sargento'],
+        '2? sargento': g['2 sargento'],
+        '1? sargento': g['1 sargento'],
+        '3? tenente': g['3 tenente'],
+        '2? tenente': g['2 tenente'],
+        '1? tenente': g['1 tenente'],
+        '3? major': g['3 major'],
+        '2? major': g['2 major'],
+        '1? major': g['1 major'],
+        '3 sargento': g['3 sargento'],
+        '2 sargento': g['2 sargento'],
+        '1 sargento': g['1 sargento'],
+        '3 tenente': g['3 tenente'],
+        '2 tenente': g['2 tenente'],
+        '1 tenente': g['1 tenente'],
+        '3 major': g['3 major'],
+        '2 major': g['2 major'],
+        '1 major': g['1 major'],
+        coronel: g['coronel']
     };
 }
 
 app.get('/api/admin/config/provas-horas', async (req, res) => {
     try {
         const horas = await obterConfigHorasProvas();
-        res.json({ success: true, ...horas });
+        res.json({ success: true, ...horas, horas });
     } catch (e) {
         console.error("Erro ao buscar configura??o de horas das provas:", e);
-        res.json({
-            success: true,
-            '3? sargento': 8, '2? sargento': 10, '1? sargento': 12,
-            '3? tenente': 20, '2? tenente': 25, '1? tenente': 30,
-            '3? major': 40, '2? major': 45, '1? major': 50,
-            sargento: 10, tenente: 30, major: 50, coronel: 100
-        });
+        res.json({ success: true });
     }
 });
 
@@ -3271,32 +3299,6 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
     try {
         const body = req.body || {};
         const { adminNickname } = body;
-
-        const parseHora = (val, fallback) => {
-            const n = parseInt(val, 10);
-            return Number.isFinite(n) && n >= 1 ? n : fallback;
-        };
-
-        const valSargBase = parseHora(body.sargento ?? body['1? sargento'] ?? body['3? sargento'], 10);
-        const valTenBase = parseHora(body.tenente ?? body['1? tenente'] ?? body['3? tenente'], 30);
-        const valMajBase = parseHora(body.major ?? body['1? major'] ?? body['3? major'], 50);
-        const valCor = parseHora(body.coronel, 100);
-
-        const dadosHoras = {
-            '3? sargento': parseHora(body['3? sargento'] ?? body['3? sargento'], valSargBase),
-            '2? sargento': parseHora(body['2? sargento'] ?? body['2? sargento'], valSargBase),
-            '1? sargento': parseHora(body['1? sargento'] ?? body['1? sargento'], valSargBase),
-            '3? tenente': parseHora(body['3? tenente'] ?? body['3? tenente'], valTenBase),
-            '2? tenente': parseHora(body['2? tenente'] ?? body['2? tenente'], valTenBase),
-            '1? tenente': parseHora(body['1? tenente'] ?? body['1? tenente'], valTenBase),
-            '3? major': parseHora(body['3? major'] ?? body['3? major'], valMajBase),
-            '2? major': parseHora(body['2? major'] ?? body['2? major'], valMajBase),
-            '1? major': parseHora(body['1? major'] ?? body['1? major'], valMajBase),
-            sargento: parseHora(body['1? sargento'] ?? body.sargento, valSargBase),
-            tenente: parseHora(body['1? tenente'] ?? body.tenente, valTenBase),
-            major: parseHora(body['1? major'] ?? body.major, valMajBase),
-            coronel: valCor
-        };
 
         if (adminNickname) {
             const adminUser = await User.findOne({ nickname: new RegExp('^' + adminNickname + '$', 'i') }, 'role cargo').lean();
@@ -3306,6 +3308,39 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
                 return res.status(403).json({ success: false, message: 'Acesso negado. Apenas o Comando Superior pode alterar as horas das provas.' });
             }
         }
+
+        const atual = await obterConfigHorasProvas();
+        const mapaEntrada = {};
+        for (const [k, v] of Object.entries(body)) {
+            if (k === 'adminNickname') continue;
+            const n = Number(v);
+            if (Number.isFinite(n) && n >= 1) {
+                mapaEntrada[normChaveGrau(k)] = Math.floor(n);
+            }
+        }
+
+        const pegar = (chaveLimpa, fallback) => mapaEntrada[chaveLimpa] ?? fallback;
+
+        const g3S = pegar('3 sargento', atual['3 sargento']);
+        const g2S = pegar('2 sargento', atual['2 sargento']);
+        const g1S = pegar('1 sargento', atual['1 sargento']);
+        const g3T = pegar('3 tenente', atual['3 tenente']);
+        const g2T = pegar('2 tenente', atual['2 tenente']);
+        const g1T = pegar('1 tenente', atual['1 tenente']);
+        const g3M = pegar('3 major', atual['3 major']);
+        const g2M = pegar('2 major', atual['2 major']);
+        const g1M = pegar('1 major', atual['1 major']);
+        const gC  = pegar('coronel', atual['coronel']);
+
+        const dadosHoras = {
+            '3? sargento': g3S, '2? sargento': g2S, '1? sargento': g1S,
+            '3? tenente': g3T,   '2? tenente': g2T,   '1? tenente': g1T,
+            '3? major': g3M,     '2? major': g2M,     '1? major': g1M,
+            '3 sargento': g3S,   '2 sargento': g2S,   '1 sargento': g1S,
+            '3 tenente': g3T,     '2 tenente': g2T,     '1 tenente': g1T,
+            '3 major': g3M,       '2 major': g2M,       '1 major': g1M,
+            coronel: gC
+        };
 
         await ConfigSorteio.collection.updateOne(
             { chave: 'config_provas_horas' },
@@ -3323,7 +3358,7 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
         await registarLogAdmin(
             adminNickname || 'Comando',
             'Configurou Horas de Exame',
-            `Horas individuais: 3?S(${dadosHoras['3? sargento']}h) 2?S(${dadosHoras['2? sargento']}h) 1?S(${dadosHoras['1? sargento']}h) | 3?T(${dadosHoras['3? tenente']}h) 2?T(${dadosHoras['2? tenente']}h) 1?T(${dadosHoras['1? tenente']}h) | 3?M(${dadosHoras['3? major']}h) 2?M(${dadosHoras['2? major']}h) 1?M(${dadosHoras['1? major']}h) | Cor(${valCor}h)`
+            `Horas individuais: 3?S(${g3S}h) 2?S(${g2S}h) 1?S(${g1S}h) | 3?T(${g3T}h) 2?T(${g2T}h) 1?T(${g1T}h) | 3?M(${g3M}h) 2?M(${g2M}h) 1?M(${g1M}h) | Cor(${gC}h)`
         );
 
         io.emit('atualizar_config_provas', dadosHoras);
@@ -3338,12 +3373,7 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
         console.error("Erro ao salvar horas das provas:", e);
         res.status(500).json({ success: false, message: 'Erro ao salvar horas de provas.' });
     }
-})
-
-// --- ROTAS DE CONFIGURAÇÃO DE PREMIAÇÃO DA TROPA (1º, 2º E 3º LUGAR) ---
-app.get('/api/admin/config/premiacao-tropa', async (req, res) => {
-    try {
-        const config = await ConfigSorteio.collection.findOne({ chave: 'premiacao_tropa' });
+})}
         res.json({
             success: true,
             primeiro: config && typeof config.primeiro === 'number' ? config.primeiro : 25000,
@@ -4683,7 +4713,9 @@ app.get(['/api/membro/provas/status', '/api/membro/provas/status/:nickname'], as
                     if (Number.isFinite(n) && n > 0) { valorGrau = n; break; }
                 }
             }
-            const horasExigidas = valorGrau !== null ? valorGrau : et.padrao;
+            const chaveAlvoNorm = normChaveGrau(et.cargoAlvo);
+            const gMapa = extrairHorasPorGrau(await ConfigSorteio.collection.findOne({ chave: 'config_provas_horas' }));
+            const horasExigidas = Number(gMapa[chaveAlvoNorm] ?? et.padrao);
             const idxAlvo = HIERARQUIA_OFICIAL.indexOf(et.cargoAlvo);
             const liberada = totalHoras >= horasExigidas && idxAtual >= (idxAlvo - 1);
             return {
