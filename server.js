@@ -3373,6 +3373,11 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
         console.error("Erro ao salvar horas das provas:", e);
         res.status(500).json({ success: false, message: 'Erro ao salvar horas de provas.' });
     }
+});
+
+app.get('/api/admin/config/premiacao-tropa', async (req, res) => {
+    try {
+        const config = await ConfigSorteio.collection.findOne({ chave: 'config_premiacao_tropa' });
         res.json({
             success: true,
             primeiro: config && typeof config.primeiro === 'number' ? config.primeiro : 25000,
