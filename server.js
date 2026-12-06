@@ -3377,7 +3377,7 @@ app.post('/api/admin/config/provas-horas', async (req, res) => {
 
 app.get('/api/admin/config/premiacao-tropa', async (req, res) => {
     try {
-        const config = await ConfigSorteio.collection.findOne({ chave: 'config_premiacao_tropa' });
+        const config = await ConfigSorteio.collection.findOne({ chave: { $in: ['config_premiacao_tropa', 'premiacao_tropa'] } }, { sort: { data: -1 } });
         res.json({
             success: true,
             primeiro: config && typeof config.primeiro === 'number' ? config.primeiro : 25000,
@@ -3408,10 +3408,10 @@ app.post('/api/admin/config/premiacao-tropa', async (req, res) => {
         }
 
         await ConfigSorteio.collection.updateOne(
-            { chave: 'premiacao_tropa' },
+            { chave: 'config_premiacao_tropa' },
             {
                 $set: {
-                    chave: 'premiacao_tropa',
+                    chave: 'config_premiacao_tropa',
                     primeiro: val1,
                     segundo: val2,
                     terceiro: val3,

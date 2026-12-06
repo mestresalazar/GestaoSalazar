@@ -1760,7 +1760,7 @@
 
         async function carregarPremiacaoAdmin() {
             try {
-                const res = await fetch('/api/admin/config/premiacao-tropa');
+                const res = await fetch('/api/admin/config/premiacao-tropa?_=' + Date.now(), { cache: 'no-store' });
                 const data = await res.json();
                 if (data.success) {
                     const el1 = document.getElementById('inputPremioPrimeiro');

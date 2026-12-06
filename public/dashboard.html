@@ -5683,7 +5683,7 @@ function abrirModalProva() {
 
         async function carregarPremiacaoTropaUI() {
             try {
-                const res = await fetch('/api/admin/config/premiacao-tropa');
+                const res = await fetch('/api/admin/config/premiacao-tropa?_=' + Date.now(), { cache: 'no-store' });
                 const data = await res.json();
                 if (data.success) {
                     renderizarValoresPremiacaoUI(data);
