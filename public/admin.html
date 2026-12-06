@@ -2875,7 +2875,6 @@
             renderizarTabelaEfetivo(filtrados);
         }
 
-        async 
         async function pausarESalvarTurnoMembro(id, nickname) {
             try {
                 const adminNick = (typeof usuarioLogado !== 'undefined' && usuarioLogado && usuarioLogado.nickname) || (localStorage.getItem('nickname') || '');
