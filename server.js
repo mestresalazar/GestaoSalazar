@@ -1780,8 +1780,8 @@ async function verificarFechamentoAutomaticoTurnos() {
 
                 // Atingiu 1 hora (ou múltiplo) sem confirmação: marca status "Em verificação" sem pausar e sem excluir
                 if (!jaConfirmou && segsTotais >= segsFimCiclo) {
-                    if (!membro.pendenteVerificacao) {
-                        await User.updateOne({ _id: membro._id }, { $set: { pendenteVerificacao: true } });
+                    if (false && !membro.pendenteVerificacao) {
+                        await User.updateOne({ _id: membro._id }, { $set: { pendenteVerificacao: false } });
                         membro.pendenteVerificacao = true;
                         invalidarCache('plantao');
 
@@ -1789,7 +1789,7 @@ async function verificarFechamentoAutomaticoTurnos() {
                             nickname: membro.nickname.toLowerCase(),
                             estadoTurno: 'ativo',
                             emPlantao: true,
-                            pendenteVerificacao: true,
+                            pendenteVerificacao: false,
                             ciclo: cicloAtual
                         });
                         io.emit('atualizar_status_geral_tropa');
@@ -2474,7 +2474,7 @@ app.get('/api/membro/historico/:nickname', async (req, res) => {
                 ultimoCicloConfirmado: membro.ultimoCicloConfirmado || 0,
                 cicloAtual: cicloAtualMembro,
                 jaConfirmouCicloAtual: jaConfirmouCiclo,
-                pendenteVerificacao: !jaConfirmouCiclo && segsTotaisAtuais >= (cicloAtualMembro * 3600),
+                pendenteVerificacao: false,
                 posicaoRanking: resumoRank.posicao,
                 totalHorasRanking: resumoRank.totalFormatado,
                 ultimoPlantao: ultimoTurno ? `Duração: ${ultimoTurno.duracao} em ${new Date(ultimoTurno.data).toLocaleDateString('pt-BR', { timeZone: 'America/Sao_Paulo' })}` : 'Nenhum plantão registado'
@@ -3984,7 +3984,7 @@ app.get(['/api/membro/em-plantao', '/api/membro/em-plantao/:nickname'], async (r
                 const total = segsBase + decorrido;
                 const cicloAtual = obterCicloHoraAtual(total);
                 const jaConf = jaConfirmouCicloHora(m, cicloAtual);
-                const emVerif = !jaConf && total >= (cicloAtual * 3600) && m.estadoTurno === 'ativo';
+                const emVerif = false;
 
                 return {
                     nickname: m.nickname,
@@ -4024,7 +4024,7 @@ app.get(['/api/membro/em-plantao', '/api/membro/em-plantao/:nickname'], async (r
         const total = segsBase + decorrido;
         const cicloAtual = obterCicloHoraAtual(total);
         const jaConf = jaConfirmouCicloHora(membro, cicloAtual);
-        const emVerif = !jaConf && total >= (cicloAtual * 3600) && membro.estadoTurno === 'ativo';
+        const emVerif = false;
 
         res.json({
             success: true,
@@ -4295,7 +4295,85 @@ app.put('/api/admin/membro/forcar-fim-turno/:id', async (req, res) => {
     } catch (error) {
         res.status(500).json({ success: false, message: 'Erro ao forçar fim de turno.' });
     }
-});
+})
+
+app.post('/api/admin/membros/:id/turno/pausar-salvar', async (req, res) => {
+    try {
+        const { id } = req.params;
+        const { adminNickname } = req.body || {};
+        const membro = await User.findById(id);
+        if (!membro) {
+            return res.status(404).json({ success: false, message: 'Membro n?o encontrado.' });
+        }
+
+        let totalSegs = Math.max(0, Number(membro.segundosAcumulados || 0));
+        if (membro.emPlantao && membro.estadoTurno !== 'pausado' && membro.inicioPlantao) {
+            const inicioMs = new Date(membro.inicioPlantao).getTime();
+            if (!Number.isNaN(inicioMs)) {
+                const decorrido = Math.floor((Date.now() - inicioMs) / 1000);
+                if (decorrido > 0) totalSegs += decorrido;
+            }
+        }
+
+        const duracaoFormatada = typeof converterSegundosParaDuracao === 'function'
+            ? converterSegundosParaDuracao(totalSegs)
+            : `${Math.floor(totalSegs / 60)}m`;
+
+        if (typeof TurnoHistorico !== 'undefined' && totalSegs > 0) {
+            try {
+                await TurnoHistorico.create({
+                    nickname: membro.nickname,
+                    cargo: membro.cargo || 'Privado',
+                    inicio: membro.inicioPlantao || new Date(),
+                    fim: new Date(),
+                    duracao: duracaoFormatada,
+                    segundos: totalSegs,
+                    motivo: 'Pausado e salvo pelo ADM'
+                });
+            } catch (errHist) {
+                console.warn('Aviso ao registrar hist?rico no pausar-salvar:', errHist.message);
+            }
+        }
+
+        await User.updateOne(
+            { _id: membro._id },
+            {
+                $set: {
+                    emPlantao: true,
+                    estadoTurno: 'pausado',
+                    inicioPlantao: null,
+                    segundosAcumulados: totalSegs,
+                    pendenteVerificacao: false,
+                    statusVerificacao: 'pausado',
+                    ultimoPlantao: duracaoFormatada
+                }
+            }
+        );
+
+        if (typeof registarLogAdmin === 'function') {
+            await registarLogAdmin(
+                adminNickname || 'Admin',
+                'Pausou e Salvou Turno',
+                `Turno de ${membro.nickname} pausado e salvo com ${duracaoFormatada} (${totalSegs}s).`
+            );
+        }
+
+        if (typeof io !== 'undefined') {
+            io.emit('atualizar_status_geral_tropa');
+            io.emit('atualizar_membros');
+        }
+
+        return res.json({
+            success: true,
+            message: `Turno de ${membro.nickname} pausado e salvo com ${duracaoFormatada}!`,
+            segundosAcumulados: totalSegs,
+            duracao: duracaoFormatada
+        });
+    } catch (e) {
+        console.error('Erro em /api/admin/membros/:id/turno/pausar-salvar:', e);
+        return res.status(500).json({ success: false, message: 'Erro ao pausar e salvar turno.' });
+    }
+});;
 
 app.put('/api/admin/membro/resetar-turnos/:id', async (req, res) => {
     try {

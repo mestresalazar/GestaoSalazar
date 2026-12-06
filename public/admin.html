@@ -2375,8 +2375,8 @@
                     let statusBadgeHtml = `<span style="background: rgba(100, 116, 139, 0.2); border: 1px solid #64748b; color: #94a3b8; font-size: 11px; padding: 3px 8px; border-radius: 6px; font-weight: 700;">⚪ OFFLINE</span>`;
                     const isOnline = usuariosOnlineSocket.some(u => u.nickname.toLowerCase() === membro.nickname.toLowerCase());
 
-                    const emVerifTurno = !!(membro.emVerificacaoTurno || (membro.emPlantao && membro.estadoTurno === 'pausado'));
-if (emVerifTurno) {
+                    if (membro.emPlantao && membro.estadoTurno === 'pausado') {
+                        statusBadgeHtml = `<span style="background: rgba(234, 179, 8, 0.25); border: 1px solid #eab308; color: #fde047; font-size: 11px; padding: 3px 8px; border-radius: 6px; font-weight: 700;">PAUSADO</span>`;
     statusBadgeHtml = `<span style="background: rgba(249, 115, 22, 0.25); border: 1px solid #f97316; color: #fdba74; font-size: 11px; padding: 3px 8px; border-radius: 6px; font-weight: 700;">🔎 Verificação de turno</span>`;
 } else if (membro.emPlantao) {
     statusBadgeHtml = `<span style="background: rgba(234, 179, 8, 0.2); border: 1px solid #eab308; color: #fde047; font-size: 11px; padding: 3px 8px; border-radius: 6px; font-weight: 700;">🟡 EM PLANTÃO</span>`;
@@ -2442,6 +2442,14 @@ if (emVerifTurno) {
                 btnParar.innerText = '⏹️ Parar Turno Ativo';
                 btnParar.onclick = () => { modal.style.display = 'none'; forcarFimTurno(id, nickname); };
                 container.appendChild(btnParar);
+
+                const btnPausarSalvar = document.createElement('button');
+                btnPausarSalvar.className = 'btn-action btn-aprovar';
+                btnPausarSalvar.style.width = '100%';
+                btnPausarSalvar.style.padding = '10px';
+                btnPausarSalvar.innerText = 'Pausar e Salvar Turno';
+                btnPausarSalvar.onclick = () => { modal.style.display = 'none'; pausarESalvarTurnoMembro(id, nickname); };
+                container.appendChild(btnPausarSalvar);
             }
 
             const btnCarteira = document.createElement('button');
@@ -2867,7 +2875,35 @@ if (emVerifTurno) {
             renderizarTabelaEfetivo(filtrados);
         }
 
-        async function forcarFimTurno(id, nickname) {
+        async 
+        async function pausarESalvarTurnoMembro(id, nickname) {
+            try {
+                const adminNick = (typeof usuarioLogado !== 'undefined' && usuarioLogado && usuarioLogado.nickname) || (localStorage.getItem('nickname') || '');
+                const res = await fetch(`/api/admin/membros/${encodeURIComponent(id)}/turno/pausar-salvar`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ nickname, adminNickname: adminNick })
+                });
+                const data = await res.json();
+                if (data.success) {
+                    if (typeof mostrarModalCustomizado === 'function') {
+                        mostrarModalCustomizado('Turno Pausado e Salvo', data.message || `Turno de ${nickname} pausado e tempo salvo!`);
+                    }
+                    if (typeof carregarMembros === 'function') carregarMembros();
+                } else {
+                    if (typeof mostrarModalCustomizado === 'function') {
+                        mostrarModalCustomizado('Aviso', data.message || 'N?o foi poss?vel pausar e salvar o turno.');
+                    }
+                }
+            } catch (e) {
+                console.error('Erro ao pausar e salvar turno:', e);
+                if (typeof mostrarModalCustomizado === 'function') {
+                    mostrarModalCustomizado('Erro', 'Falha de comunica??o ao pausar e salvar turno.');
+                }
+            }
+        }
+
+        function forcarFimTurno(id, nickname) {
             mostrarModalCustomizado(
                 'Forçar Fim de Turno',
                 `Tem a certeza que deseja encerrar à força o plantão ativo do operacional <b>${nickname}</b>?`,
